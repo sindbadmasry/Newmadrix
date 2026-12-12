@@ -15,6 +15,7 @@ import { listSerialPorts } from './engine/usbdmx.js';
 function universeLabel(x) {
   if (x.protocol === 'ddp') return `DDP → ${x.ip || '(بدون IP)'} · ${x.data.length / x.bpp} بكسل`;
   if (x.protocol === 'usbdmx') return `USB-DMX → ${x.ip || '(بدون منفذ)'}`;
+  if (x.protocol === 'opendmx') return `Open DMX → ${x.ip || '(بدون منفذ)'}`;
   return `${x.protocol === 'sacn' ? 'sACN' : 'Art-Net'} ${x.universe} → ${x.ip || 'Multicast'}`;
 }
 import { ArtnetInput } from './engine/input.js';

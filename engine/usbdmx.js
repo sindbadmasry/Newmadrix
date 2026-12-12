@@ -10,6 +10,15 @@ export function enttecPacket(data) {
   return p;
 }
 
+// Open DMX (شريحة FTDI من غير معالج): البرنامج نفسه بيعمل توقيت DMX.
+// كل إطار: Break (الخط واطي ~1 مللي ثانية) ← Mark After Break ← كود البداية 0 + 512 قناة، بسرعة 250000 بود و 2 Stop bits.
+export const OPEN_DMX_FPS = 40;
+export function openDmxFrame(data) {
+  const p = Buffer.alloc(513);
+  Buffer.from(data.buffer, data.byteOffset, Math.min(512, data.length)).copy(p, 1);
+  return p;
+}
+
 // نقبل أسماء منافذ تسلسلية حقيقية بس، علشان محدش يقدر يخلي البرنامج يفتح ملف عشوائي
 export function isSerialPath(p) {
   return typeof p === 'string' && (/^COM\d{1,3}$/i.test(p) || /^\/dev\/(tty|cu)[A-Za-z0-9._-]+$/.test(p));
@@ -31,12 +40,17 @@ export async function listSerialPorts() {
   } catch (e) { return { error: 'تعذر قراءة قائمة المنافذ: ' + e.message + ' (تقدر تكتب اسم المنفذ يدويًا)', ports: [] }; }
 }
 
-// يدير منفذ واحد لكل مسار: يفتحه عند الحاجة، ويتخطى الإطار لو الكتابة السابقة لسه مخلصتش،
-// ويعيد المحاولة كل 3 ثواني لو المنفذ اتفصل.
+// يدير منفذ واحد لكل مسار: يفتحه عند الحاجة، ويعيد المحاولة كل 3 ثواني لو المنفذ اتفصل.
+// mode 'pro': Enttec Pro — بيبعت كل إطار جاي من المحرّك، ويتخطى الإطار لو الكتابة السابقة لسه مخلصتش.
+// mode 'open': Open DMX — حلقة مستقلة بتبعت آخر قيم ~40 مرة في الثانية، وتقف لو المحرّك بطّل يبعت (الإرسال اتقفل).
 export class UsbDmxOutput {
-  constructor({ SerialPort, onError } = {}) {
+  constructor({ SerialPort, onError, mode = 'pro', fps = OPEN_DMX_FPS, breakMs = 1 } = {}) {
     this.SerialPort = SerialPort || null;
     this.onError = onError || (() => {});
+    this.mode = mode === 'open' ? 'open' : 'pro';
+    this.label = this.mode === 'open' ? 'Open DMX' : 'USB-DMX';
+    this.period = 1000 / Math.max(1, fps);
+    this.breakMs = breakMs;
     this.ports = new Map(); // path -> { port, busy, retryAt, open }
     this.packets = 0;
   }
@@ -49,36 +63,65 @@ export class UsbDmxOutput {
   }
 
   send(path, data) {
-    if (!isSerialPath(path)) { if (path) this.onError(`USB-DMX: "${path}" مش اسم منفذ صحيح (مثال: COM3)`); return; }
+    if (!isSerialPath(path)) { if (path) this.onError(`${this.label}: "${path}" مش اسم منفذ صحيح (مثال: COM3)`); return; }
     let e = this.ports.get(path);
     const now = Date.now();
-    if (!e) { e = { port: null, busy: false, open: false, retryAt: 0 }; this.ports.set(path, e); }
+    if (!e) { e = { port: null, busy: false, open: false, retryAt: 0, frame: Buffer.alloc(513), lastSend: 0 }; this.ports.set(path, e); }
+    if (this.mode === 'open') { // الحلقة هي اللي بتبعت؛ هنا بنحدّث القيم بس
+      Buffer.from(data.buffer, data.byteOffset, Math.min(512, data.length)).copy(e.frame, 1);
+      e.lastSend = now;
+    }
     if (!e.port) {
       if (e.opening || now < e.retryAt) return;
       e.opening = true;
       this.ctor().then((SP) => {
-        const port = new SP({ path, baudRate: 250000, autoOpen: false });
+        const opts = { path, baudRate: 250000, autoOpen: false };
+        if (this.mode === 'open') Object.assign(opts, { dataBits: 8, stopBits: 2, parity: 'none' });
+        const port = new SP(opts);
         port.on('error', (err) => this.fail(path, err));
         port.on('close', () => this.fail(path, new Error('المنفذ اتقفل')));
         port.open((err) => {
           e.opening = false;
           if (err) return this.fail(path, err);
           e.port = port; e.open = true;
+          if (this.mode === 'open') this.loop(path, e, port);
         });
       }).catch((err) => { e.opening = false; this.fail(path, err); });
       return;
     }
-    if (!e.open || e.busy) return;
+    if (this.mode === 'open' || !e.open || e.busy) return;
     e.busy = true;
     e.port.write(enttecPacket(data), (err) => { if (err) this.fail(path, err); });
     e.port.drain(() => { e.busy = false; });
     this.packets++;
   }
 
+  // حلقة Open DMX: Break ← MAB ← 513 بايت ← استنى لحد الإطار الجاي
+  loop(path, e, port) {
+    const next = (delay) => { e.timer = setTimeout(tick, Math.max(0, delay)); };
+    const tick = () => {
+      if (e.port !== port || !e.open || this.ports.get(path) !== e) return;
+      const t0 = Date.now();
+      if (t0 - e.lastSend > 1000) return next(100); // الإرسال متوقف: ما نبعتش حاجة
+      port.set({ brk: true }, (err) => {
+        if (err) return this.fail(path, err);
+        setTimeout(() => {
+          port.set({ brk: false }, (err2) => {
+            if (err2) return this.fail(path, err2);
+            port.write(Buffer.from(e.frame), (err3) => { if (err3) this.fail(path, err3); });
+            port.drain(() => { this.packets++; next(this.period - (Date.now() - t0)); });
+          });
+        }, this.breakMs);
+      });
+    };
+    tick();
+  }
+
   fail(path, err) {
     const e = this.ports.get(path);
     if (!e) return;
-    this.onError(`USB-DMX ${path}: ${err.message}`);
+    clearTimeout(e.timer);
+    this.onError(`${this.label} ${path}: ${err.message}`);
     const p = e.port;
     e.port = null; e.open = false; e.busy = false; e.opening = false; e.retryAt = Date.now() + 3000;
     if (p && p.isOpen) p.close(() => {});
@@ -88,8 +131,9 @@ export class UsbDmxOutput {
   keep(paths) {
     for (const [path, e] of this.ports) {
       if (paths.has(path)) continue;
-      if (e.port && e.port.isOpen) e.port.close(() => {});
+      clearTimeout(e.timer);
       this.ports.delete(path);
+      if (e.port && e.port.isOpen) e.port.close(() => {});
     }
   }
 

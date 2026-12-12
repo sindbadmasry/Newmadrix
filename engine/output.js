@@ -87,17 +87,20 @@ export class Output {
     this.packets = 0;
     this.lastError = null;
     this.usb = new UsbDmxOutput({ onError: (m) => { this.lastError = m; } });
+    this.openDmx = new UsbDmxOutput({ mode: 'open', onError: (m) => { this.lastError = m; } });
   }
 
   close() {
     try { this.sock.close(); } catch {}
     this.usb.close();
+    this.openDmx.close();
   }
 
   send(universes, priority) {
     if (universes !== this.lastUniverses) { // الباتش اتغير: اقفل منافذ USB اللي مبقتش مستخدمة
       this.lastUniverses = universes;
       this.usb.keep(new Set(universes.filter((u) => u.protocol === 'usbdmx').map((u) => u.ip)));
+      this.openDmx.keep(new Set(universes.filter((u) => u.protocol === 'opendmx').map((u) => u.ip)));
     }
     for (const u of universes) {
       const key = `${u.protocol}|${u.ip}|${u.universe}`;
@@ -106,6 +109,10 @@ export class Output {
       let pkt, host, port;
       if (u.protocol === 'usbdmx') {
         this.usb.send(u.ip, u.data);
+        continue;
+      }
+      if (u.protocol === 'opendmx') {
+        this.openDmx.send(u.ip, u.data);
         continue;
       }
       if (u.protocol === 'ddp') {

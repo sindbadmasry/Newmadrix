@@ -13,7 +13,8 @@ const TESTS = [
   ['universes', 'لون مختلف لكل Universe'],
   ['white', 'أبيض كامل'], ['red', 'أحمر'], ['green', 'أخضر'], ['blue', 'أزرق'],
 ];
-const PROTOCOLS = [['artnet', 'Art-Net'], ['sacn', 'sACN'], ['ddp', 'DDP (WLED)'], ['usbdmx', 'USB-DMX']];
+const PROTOCOLS = [['artnet', 'Art-Net'], ['sacn', 'sACN'], ['ddp', 'DDP (WLED)'], ['usbdmx', 'USB-DMX (Enttec Pro)'], ['opendmx', 'Open DMX (FTDI)']];
+const SERIAL = (p) => p === 'usbdmx' || p === 'opendmx';
 const GOLDEN = 0.618034;
 const segColor = (i) => {
   const [r, g, b] = hsv(i * GOLDEN, 0.85, 1);
@@ -203,15 +204,15 @@ export function createPatchUI(app) {
         h('td', {}, h('span', { class: 'swatch', style: `background:${segColor(i)}` }), txt(s, 'name', { style: 'width:80px' })),
         h('td', {}, h('select', { onchange: (e) => {
           const v = e.target.value;
-          if (v === 'usbdmx' && !/^(COM\d|\/dev\/)/i.test(s.ip || '')) setSeg(s.id, 'ip', '', false);
+          if (SERIAL(v) && !/^(COM\d|\/dev\/)/i.test(s.ip || '')) setSeg(s.id, 'ip', '', false);
           if (v === 'sacn' && s.ip === '255.255.255.255') setSeg(s.id, 'ip', '', false);
           setSeg(s.id, 'protocol', v, true);
         } }, opts(PROTOCOLS, s.protocol))),
-        h('td', {}, s.protocol === 'usbdmx'
+        h('td', {}, SERIAL(s.protocol)
           ? txt(s, 'ip', { style: 'width:130px', placeholder: 'COM3', dir: 'ltr', list: 'serial-ports', title: 'منفذ جهاز USB-DMX' })
           : txt(s, 'ip', { style: 'width:130px', placeholder: s.protocol === 'ddp' ? 'IP الكنترولر' : 'Multicast', dir: 'ltr' })),
-        h('td', {}, s.protocol === 'ddp' || s.protocol === 'usbdmx'
-          ? h('span', { class: 'muted', title: s.protocol === 'ddp' ? 'DDP مش بيستخدم Universes' : 'جهاز USB-DMX بيطلع Universe واحد' }, '—')
+        h('td', {}, s.protocol === 'ddp' || SERIAL(s.protocol)
+          ? h('span', { class: 'muted', title: s.protocol === 'ddp' ? 'DDP مش بيستخدم Universes' : 'جهاز USB-DMX أو Open DMX بيطلع Universe واحد' }, '—')
           : num(s, 'universe', { min: 0, max: 32767 })),
         h('td', {}, s.protocol === 'ddp'
           ? num(s, 'channel', { min: 1, title: 'رقم أول بكسل على الكنترولر' })
@@ -232,7 +233,7 @@ export function createPatchUI(app) {
             h('td', {}, sel(s, 'corner', CORNERS)),
           ],
         h('td', {}, sel(s, 'order', ORDERS.map((x) => [x, x]))),
-        h('td', {}, s.protocol === 'ddp' || s.protocol === 'usbdmx' ? h('span', { class: 'muted' }, '—') : num(s, 'ppu', { min: 1, max: 512 })),
+        h('td', {}, s.protocol === 'ddp' || SERIAL(s.protocol) ? h('span', { class: 'muted' }, '—') : num(s, 'ppu', { min: 1, max: 512 })),
         h('td', {}, h('button', { class: 'small del', onclick: () => { if (st.draw === s.id) st.draw = null; app.act({ type: 'removeSegment', id: s.id }); } }, '✕')),
       );
     });
@@ -264,12 +265,13 @@ export function createPatchUI(app) {
     }
 
     // منافذ USB-DMX: نسأل المحرك عن المنافذ المتاحة لو فيه جزء USB-DMX
-    const usb = segs().some((s) => s.protocol === 'usbdmx');
+    const usb = segs().some((s) => SERIAL(s.protocol));
     if (usb && Date.now() - st.serialAsked > 5000) { st.serialAsked = Date.now(); app.send({ type: 'cmd', cmd: 'serialPorts' }); }
     const serialList = h('datalist', { id: 'serial-ports' }, ((st.serial && st.serial.ports) || []).map((p) => h('option', { value: p.path }, p.name || p.path)));
-    const protoHint = segs().some((s) => s.protocol === 'ddp' || s.protocol === 'usbdmx') && h('p', { class: 'hint' },
+    const protoHint = segs().some((s) => s.protocol === 'ddp' || SERIAL(s.protocol)) && h('p', { class: 'hint' },
       'DDP: اكتب IP كنترولر WLED، و"القناة" هنا هي رقم أول بكسل (1 = أول بكسل). كل البكسلات بتتبعت لنفس الـ IP من غير Universes. ',
       'USB-DMX: اختار منفذ الجهاز (زي COM3) لأي جهاز متوافق مع Enttec DMX USB Pro، والحد 512 قناة لكل جهاز. ',
+      'Open DMX: للكابلات البسيطة اللي فيها شريحة FTDI من غير معالج؛ البرنامج نفسه بيظبط توقيت DMX (حوالي 40 إطار في الثانية). ',
       st.serial && st.serial.error ? h('strong', {}, st.serial.error) : '',
       st.serial && !st.serial.error && usb ? (st.serial.ports.length ? `المنافذ المتاحة: ${st.serial.ports.map((p) => p.path).join('، ')}` : 'مفيش منافذ USB متوصلة دلوقتي.') : '');
 

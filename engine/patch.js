@@ -52,8 +52,8 @@ export function buildPatch(show) {
       return;
     }
     const start = Math.max(0, Math.min(511, (s.channel | 0) - 1));
-    if (s.protocol === 'usbdmx') {
-      const u = unit(`usbdmx|${s.ip || ''}`, { protocol: 'usbdmx', ip: s.ip || '', universe: 0, data: new Uint8Array(512) });
+    if (s.protocol === 'usbdmx' || s.protocol === 'opendmx') {
+      const u = unit(`${s.protocol}|${s.ip || ''}`, { protocol: s.protocol, ip: s.ip || '', universe: 0, data: new Uint8Array(512) });
       coords.forEach(([x, y], k) => push(x, y, u, start + k * cpp));
       return;
     }

@@ -193,7 +193,9 @@ const EN = {
   'منفذ جهاز USB-DMX': 'USB-DMX device port',
   'IP الكنترولر': 'Controller IP',
   'DDP مش بيستخدم Universes': 'DDP does not use universes',
-  'جهاز USB-DMX بيطلع Universe واحد': 'A USB-DMX device outputs one universe',
+  'جهاز USB-DMX أو Open DMX بيطلع Universe واحد': 'A USB-DMX or Open DMX device outputs one universe',
+  'Open DMX: للكابلات البسيطة اللي فيها شريحة FTDI من غير معالج؛ البرنامج نفسه بيظبط توقيت DMX (حوالي 40 إطار في الثانية).':
+    'Open DMX: for simple FTDI cables without a processor; the app itself times the DMX signal (about 40 frames per second).',
   'رقم أول بكسل على الكنترولر': 'First pixel number on the controller',
   'جزء حر · ${1} بكسل': 'Free-form · ${1} px',
   'إنهاء الرسم': 'Finish drawing',
@@ -246,6 +248,7 @@ const EN = {
   'القيم اللي بتتبعت للقنوات 1–512 (حتى لو الإرسال متوقف). في DDP بيظهر أول 512 بايت.': 'Values sent on channels 1–512 (even while output is off). For DDP, the first 512 bytes are shown.',
   'DDP → ${1} · ${2} بكسل': 'DDP → ${1} · ${2} px',
   'USB-DMX → ${1}': 'USB-DMX → ${1}',
+  'Open DMX → ${1}': 'Open DMX → ${1}',
   '(بدون IP)': '(no IP)',
   '(بدون منفذ)': '(no port)',
   'مكتبة المنفذ التسلسلي غير متاحة: ${1}': 'Serial port library unavailable: ${1}',
@@ -253,6 +256,8 @@ const EN = {
   'تعذر قراءة قائمة المنافذ: ${1} (تقدر تكتب اسم المنفذ يدويًا)': 'Could not list ports: ${1} (you can type the port name)',
   'USB-DMX: "${1}" مش اسم منفذ صحيح (مثال: COM3)': 'USB-DMX: "${1}" is not a valid port name (e.g. COM3)',
   'USB-DMX ${1}: المنفذ اتقفل': 'USB-DMX ${1}: port closed',
+  'Open DMX: "${1}" مش اسم منفذ صحيح (مثال: COM3)': 'Open DMX: "${1}" is not a valid port name (e.g. COM3)',
+  'Open DMX ${1}: المنفذ اتقفل': 'Open DMX ${1}: port closed',
 
   // ---------- التايم لاين ----------
   'تعذّر قراءة الملف الصوتي': 'Could not read the audio file',

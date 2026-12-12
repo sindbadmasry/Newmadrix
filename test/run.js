@@ -11,7 +11,7 @@ import { createShow, applyAction } from '../public/shared/state.js';
 import { Mixer } from '../engine/mixer.js';
 import { buildPatch, fillDmx, segmentCoords } from '../engine/patch.js';
 import { artDmxPacket, sacnPacket, ddpPackets, DDP_CHUNK } from '../engine/output.js';
-import { enttecPacket, UsbDmxOutput, isSerialPath } from '../engine/usbdmx.js';
+import { enttecPacket, UsbDmxOutput, isSerialPath, openDmxFrame } from '../engine/usbdmx.js';
 import { createRequire } from 'node:module';
 // نحمّل نسخة CommonJS زي ما serialport بيعمل، علشان يبقى نفس سجل المنافذ الوهمية
 const { SerialPortMock } = createRequire(import.meta.url)('serialport');
@@ -27,6 +27,8 @@ import { beatEnvelope } from '../public/shared/effects.js';
 import { createMtcParser } from '../public/midi.js';
 
 let passed = 0;
+function usbPortRecording(out, path) { return out.ports.get(path).port.port.recording; }
+
 async function test(name, fn) {
   try { await fn(); passed++; console.log('✓', name); }
   catch (e) { console.error('✗', name, '\n ', e); process.exitCode = 1; }
@@ -717,6 +719,55 @@ await test('English UI: exact, templated, nested and list translations', async (
   const labels = Object.values(EFFECTS).flatMap((fx) => [fx.name, ...fx.params.flatMap((p) => [p.label || '', ...(p.options || []).map((o) => o[1])])]);
   for (const t of [...labels, ...[BLENDS, BEAT_MODES, TRANSITIONS, PALETTE_OPTIONS].flat().map((o) => o[1])]) assert.ok(!AR.test(tr(t)), t);
   i18n.setLang('ar');
+});
+
+await test('Open DMX: break, then 513 bytes, ~40 times a second, 8N2', async () => {
+  const f = openDmxFrame(new Uint8Array(512).fill(9));
+  assert.equal(f.length, 513); assert.equal(f[0], 0); assert.equal(f[512], 9);
+  MockBinding.createPort('/dev/ttyUSB1', { record: true });
+  const log = [];
+  let opts = null;
+  class Port extends SerialPortMock {
+    constructor(o) { super(o); opts = o; }
+    set(flags, cb) { log.push(flags.brk ? 'B' : 'b'); return super.set(flags, cb); }
+    write(buf, cb) { log.push('W' + buf.length); return super.write(buf, cb); }
+  }
+  const out = new UsbDmxOutput({ SerialPort: Port, mode: 'open' });
+  const data = new Uint8Array(512); data[0] = 200; data[511] = 7;
+  out.send('/dev/ttyUSB1', data);                       // يفتح المنفذ ويبدأ الحلقة
+  const t0 = Date.now();
+  const iv = setInterval(() => out.send('/dev/ttyUSB1', data), 25); // المحرّك بيبعت كل إطار
+  await new Promise((r) => setTimeout(r, 520));
+  clearInterval(iv);
+  assert.equal(opts.baudRate, 250000); assert.equal(opts.stopBits, 2); assert.equal(opts.dataBits, 8);
+  const seq = log.join(' ');
+  assert.match(seq, /^(B b W513 ?)+$/, seq.slice(0, 60));  // دايمًا Break ← نهاية Break ← البيانات
+  const frames = log.filter((x) => x === 'W513').length, rate = frames / ((Date.now() - t0) / 1000);
+  assert.ok(rate > 25 && rate < 50, `rate ${rate.toFixed(1)}`);
+  const rec = usbPortRecording(out, '/dev/ttyUSB1');
+  assert.equal(rec.length % 513, 0);
+  assert.equal(rec[0], 0); assert.equal(rec[1], 200); assert.equal(rec[512], 7);
+  // المحرّك وقف (الإرسال اتقفل): بعد ثانية الحلقة ما بتبعتش حاجة
+  await new Promise((r) => setTimeout(r, 1150));
+  const before = log.length;
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(log.length, before);
+  out.close();
+  MockBinding.reset();
+});
+
+await test('Open DMX patch: one universe per port, labelled for the monitor', () => {
+  const show = createShow();
+  show.matrix = { w: 10, h: 1 };
+  show.patch.segments = [
+    { id: 'o', protocol: 'opendmx', ip: 'COM4', channel: 11, x: 0, y: 0, w: 10, h: 1, wiring: 'rows', corner: 'tl', order: 'RGB' },
+    { id: 'u', protocol: 'usbdmx', ip: 'COM4', channel: 1, x: 0, y: 0, w: 2, h: 1, wiring: 'rows', corner: 'tl', order: 'RGB' },
+  ];
+  const p = buildPatch(show);
+  assert.deepEqual(p.universes.map((u) => u.protocol), ['opendmx', 'usbdmx']);
+  fillDmx(p, new Float32Array(30).fill(1));
+  assert.equal(p.universes[0].data[9], 0);
+  assert.equal(p.universes[0].data[10], 255);
 });
 
 console.log(`\n${passed} اختبار ناجح`);
