@@ -26,12 +26,12 @@ function noise(x, y) {
 
 const FRAME = `
 globalThis.__frame = function (w, h, t, audioJson) {
-  const audio = JSON.parse(audioJson);
+  const { beat, ...audio } = JSON.parse(audioJson);
   const n = w * h * 3;
   if (__out.length !== n) __out = new Float32Array(n);
   let i = 0;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++, i += 3) {
-    const c = __pixel(x, y, t, w, h, audio);
+    const c = __pixel(x, y, t, w, h, audio, beat);
     if (c) { __out[i] = +c[0] || 0; __out[i + 1] = +c[1] || 0; __out[i + 2] = +c[2] || 0; }
     else { __out[i] = 0; __out[i + 1] = 0; __out[i + 2] = 0; }
   }
@@ -47,7 +47,7 @@ function compile(st, code) {
   const sandbox = Object.create(null);
   const ctx = vm.createContext(sandbox, { codeGeneration: { strings: false, wasm: false } });
   try {
-    new vm.Script(`${PRELUDE}\nlet __out = new Float32Array(0);\nconst __pixel = function (x, y, t, w, h, audio) {\n${code}\n};\n${FRAME}`, { filename: 'script' })
+    new vm.Script(`${PRELUDE}\nlet __out = new Float32Array(0);\nconst __pixel = function (x, y, t, w, h, audio, beat) {\n${code}\n};\n${FRAME}`, { filename: 'script' })
       .runInContext(ctx, { timeout: 200 });
     st.ctx = ctx;
     st.sandbox = sandbox;
@@ -62,13 +62,17 @@ function cleanError(e) {
   return msg;
 }
 
-export function runScript(out, { w, h, t, audio, p, st }) {
+export function runScript(out, { w, h, t, audio, p, st, beat }) {
   compile(st, String(p.code || ''));
   if (!st.ctx) { out.fill(0); return; }
   try {
     const s = st.sandbox;
     s.__w = w; s.__h = h; s.__t = t;
-    s.__a = JSON.stringify({ level: +audio.level || 0, bass: +audio.bass || 0, mid: +audio.mid || 0, treble: +audio.treble || 0 });
+    const b = beat || { bpm: 120, pos: 0 };
+    s.__a = JSON.stringify({
+      level: +audio.level || 0, bass: +audio.bass || 0, mid: +audio.mid || 0, treble: +audio.treble || 0,
+      beat: { bpm: +b.bpm || 0, pos: +b.pos || 0, phase: (+b.pos || 0) % 1, count: Math.floor(+b.pos || 0) },
+    });
     const res = CALL.runInContext(st.ctx, { timeout: 60 });
     for (let i = 0; i < out.length; i++) {
       const v = res[i];

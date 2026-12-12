@@ -131,3 +131,15 @@ a { color: inherit; text-decoration: none; }
 .dmx-grid span { background: var(--bg); border-radius: 2px; text-align: center; padding: 3px 0; color: #cfd6e4; }
 @media (max-width: 1100px) { .dmx-grid { grid-template-columns: repeat(16, minmax(0, 1fr)); } }
 #cvOut { user-select: none; }
+
+.bpm-box { display: flex; align-items: center; gap: 6px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 3px 8px; }
+.bpm-box input { width: 78px; text-align: center; font-variant-numeric: tabular-nums; direction: ltr; }
+.beat-dots { display: flex; gap: 3px; direction: ltr; }
+.beat-dots i { width: 9px; height: 9px; border-radius: 50%; background: var(--line); }
+.beat-dots i.on { background: var(--a); box-shadow: 0 0 6px var(--a); }
+.beat-dots i:first-child.on { background: var(--danger); box-shadow: 0 0 6px var(--danger); }
+#btnTap.on { background: var(--a); color: #000; }
+canvas.waveform { height: 140px; margin-top: 8px; cursor: pointer; image-rendering: auto; }
+.tl-time { font-size: 20px; font-variant-numeric: tabular-nums; direction: ltr; margin-inline-start: 12px; }
+.tl-transport { margin-top: 8px; }
+.tl-go { border-color: var(--a); }

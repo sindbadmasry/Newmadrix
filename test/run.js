@@ -17,6 +17,9 @@ import { start } from '../server.js';
 import { segmentBounds, parsePointsCsv } from '../public/shared/geometry.js';
 import { renderTest } from '../engine/testpattern.js';
 import { artPollPacket, parsePollReply, discover } from '../engine/discovery.js';
+import { BeatClock, estimateBpm } from '../engine/beat.js';
+import { beatEnvelope } from '../public/shared/effects.js';
+import { createMtcParser } from '../public/midi.js';
 
 let passed = 0;
 async function test(name, fn) {
@@ -367,6 +370,145 @@ await test('engine: test mode overrides output, DMX monitor returns values', asy
   assert.deepEqual([...data.subarray(0, 6)], [0, 255, 0, 0, 255, 0]);
   assert.equal(dmx.list.length, 4);
   assert.ok(msgs.some((m) => m.type === 'live' && m.test.mode === 'green'));
+  ws.close();
+  await app.close();
+});
+
+
+await test('BPM detection from onsets (with missed beats and jitter)', () => {
+  let seed = 1;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (const bpm of [90, 128, 140, 174]) {
+    const times = [];
+    for (let i = 0; i < 24; i++) {
+      if (rnd() < 0.2) continue; // ضربات ضايعة
+      times.push((i * 60) / bpm + (rnd() - 0.5) * 0.02);
+    }
+    const est = estimateBpm(times);
+    const folded = bpm >= 160 ? bpm / 2 : bpm; // التقدير مطوي لمدى 80–160
+    assert.ok(Math.abs(est.bpm - folded) < 2, `${bpm}: got ${est.bpm}`);
+  }
+  assert.equal(estimateBpm([0, 1, 2]), null);
+  // التوقيت مقرّب لـ 25 مللي ثانية (زي الكشف في المتصفح): لازم يطلع 128 مش 126
+  const q = [];
+  for (let i = 0; i < 20; i++) q.push(Math.ceil(((i * 60) / 128 + 0.013) / 0.025) * 0.025);
+  assert.ok(Math.abs(estimateBpm(q).bpm - 128) < 0.5, `quantized: ${estimateBpm(q).bpm}`);
+});
+
+await test('beat clock: tap tempo, phase, manual BPM', () => {
+  const c = new BeatClock();
+  [10, 10.5, 11, 11.5].forEach((t) => c.tap(t));
+  assert.equal(c.mode, 'manual');
+  assert.ok(Math.abs(c.bpm - 120) < 0.01);
+  assert.equal(c.pos % 1, 0); // آخر ضغطة = بداية ضربة
+  c.advance(0.25);
+  assert.ok(Math.abs(c.state.phase - 0.5) < 1e-9);
+  c.advance(0.26);
+  assert.ok(c.onBeat);
+  c.onset(20); // الوضع اليدوي يتجاهل الكشف التلقائي
+  assert.ok(Math.abs(c.bpm - 120) < 0.01);
+  c.setBpm(999);
+  assert.equal(c.bpm, 240);
+});
+
+await test('beat clock follows a steady kick in auto mode', () => {
+  const c = new BeatClock();
+  c.bpm = 100; // يبدأ بعيد عن الحقيقي
+  const bpm = 128, spb = 60 / bpm;
+  let t = 0;
+  for (let i = 0; i < 40; i++) {
+    const next = (i + 1) * spb;
+    while (t < next) { const dt = Math.min(1 / 60, next - t); c.advance(dt); t += dt; }
+    c.onset(t);
+  }
+  assert.ok(Math.abs(c.bpm - bpm) < 1.5, `bpm ${c.bpm}`);
+  const err = Math.abs(c.pos - Math.round(c.pos));
+  assert.ok(err < 0.1, `phase error ${err}`);
+});
+
+await test('beat envelopes, beat effects and script beat API', () => {
+  assert.equal(beatEnvelope('none', { pos: 3.5 }), 1);
+  assert.equal(beatEnvelope('pulse', { pos: 3 }), 1);
+  assert.ok(Math.abs(beatEnvelope('pulse', { pos: 3.5 }) - 0.25) < 1e-9);
+  assert.equal(beatEnvelope('alt', { pos: 3.2 }), 0);
+  assert.equal(beatEnvelope('alt', { pos: 4.2 }), 1);
+  const out = new Float32Array(4 * 1 * 3);
+  EFFECTS.beatbars.render(out, { w: 4, h: 1, p: { ...defaultParams('beatbars'), count: 4, decay: 0 }, beat: { pos: 6.3 } });
+  assert.deepEqual([0, 1, 2, 3].map((i) => out[i * 3]), [0, 0, 1, 0]); // الضربة 6 → العمود 6 % 4 = 2
+  EFFECTS.beatflash.render(out, { w: 4, h: 1, p: { ...defaultParams('beatflash'), c1: '#ff0000', c2: '#0000ff', decay: 0 }, beat: { pos: 5.5 } });
+  assert.deepEqual([...out.slice(0, 3)], [0, 0, 1]); // ضربة فردية → اللون التاني
+  EFFECTS.strobe.render(out, { w: 4, h: 1, t: 0, p: { ...defaultParams('strobe'), sync: '1', duty: 0.2 }, beat: { pos: 7.1 } });
+  assert.equal(out[0], 1);
+  const o2 = new Float32Array(3);
+  runScript(o2, { w: 1, h: 1, t: 0, audio: {}, p: { code: 'return [beat.phase, beat.count / 10, beat.bpm / 200];' }, st: {}, beat: { bpm: 100, pos: 3.25 } });
+  assert.deepEqual([...o2].map((v) => Math.round(v * 100) / 100), [0.25, 0.3, 0.5]);
+});
+
+await test('layer beat pulse and tempo sync in the mixer', () => {
+  const show = createShow();
+  show.matrix = { w: 1, h: 1 };
+  show.decks.A.layers = [{ id: 'a', effect: 'solid', params: { color: '#ffffff' }, opacity: 1, blend: 'normal', on: true, beat: 'pulse' }];
+  const m = new Mixer();
+  assert.ok(Math.abs(m.render(show, 0, 0.02, {}, {}, { pos: 2.5 })[0] - 0.25) < 1e-6);
+  assert.ok(Math.abs(m.render(show, 0, 0.02, {}, {}, { pos: 3 })[0] - 1) < 1e-6);
+});
+
+await test('MTC quarter frames and full frame decode', () => {
+  const got = [];
+  const p = createMtcParser((s, r) => got.push([s, r]));
+  // 01:02:03:10 at 25 fps → rate bits 01
+  const [hh, mm, ss, ff] = [1, 2, 3, 10];
+  const vals = [ff & 15, ff >> 4, ss & 15, ss >> 4, mm & 15, mm >> 4, hh & 15, (hh >> 4) | (1 << 1)];
+  vals.forEach((v, i) => p.quarter((i << 4) | v));
+  assert.equal(got.length, 1);
+  assert.equal(got[0][1], 25);
+  assert.ok(Math.abs(got[0][0] - (3723 + 12 / 25)) < 1e-9);
+  p.sysex([0xf0, 0x7f, 0x7f, 0x01, 0x01, (3 << 5) | 1, 2, 3, 15, 0xf7]);
+  assert.equal(got[1][1], 30);
+  assert.ok(Math.abs(got[1][0] - (3723 + 0.5)) < 1e-9);
+});
+
+await test('cue list counted in beats and timeline actions', async () => {
+  let s = createShow();
+  s = applyAction(s, { type: 'setCueUnit', value: 'beats' });
+  assert.equal(s.cueUnit, 'beats');
+  s = applyAction(s, { type: 'addTlEvent', id: 'b', t: 10, place: 2, fade: 1 });
+  s = applyAction(s, { type: 'addTlEvent', id: 'a', t: 4, place: 1, fade: 0 });
+  assert.deepEqual(s.timeline.events.map((e) => e.id), ['a', 'b']);
+  s = applyAction(s, { type: 'setTlEvent', id: 'a', key: 't', value: 12 });
+  assert.deepEqual(s.timeline.events.map((e) => e.id), ['b', 'a']);
+  s = applyAction(s, { type: 'removeTlEvent', id: 'b' });
+  assert.equal(s.timeline.events.length, 1);
+
+  // المحرّك: قائمة بالضربات عند 240 BPM = ربع ثانية للضربة
+  const showFile = path.join(os.tmpdir(), `pm-beat-${process.pid}.json`);
+  const app = await start({ port: 0, host: '127.0.0.1', showFile, log: () => {} });
+  const ws = new WebSocket(`ws://127.0.0.1:${app.port}`);
+  const msgs = [];
+  ws.on('message', (d, bin) => { if (!bin) msgs.push(JSON.parse(d)); });
+  await new Promise((r) => ws.once('open', r));
+  const sendA = (action) => ws.send(JSON.stringify({ type: 'action', action }));
+  const base = createShow();
+  sendA({ type: 'replaceShow', show: base });
+  sendA({ type: 'savePlace', deck: 'A', place: 0 });
+  sendA({ type: 'savePlace', deck: 'B', place: 1 });
+  sendA({ type: 'setCueUnit', value: 'beats' });
+  sendA({ type: 'addCue', place: 0 });
+  sendA({ type: 'addCue', place: 1 });
+  sendA({ type: 'setCue', index: 0, key: 'fade', value: 0 });
+  sendA({ type: 'setCue', index: 0, key: 'hold', value: 2 });
+  sendA({ type: 'setCue', index: 1, key: 'fade', value: 0 });
+  sendA({ type: 'setCue', index: 1, key: 'hold', value: 2 });
+  ws.send(JSON.stringify({ type: 'cmd', cmd: 'bpm', value: 240 }));
+  ws.send(JSON.stringify({ type: 'cmd', cmd: 'cueGo' }));
+  await new Promise((r) => setTimeout(r, 1700));
+  ws.send(JSON.stringify({ type: 'cmd', cmd: 'cueStop' }));
+  const loads = msgs.filter((m) => m.type === 'action' && m.action.type === 'loadPlace').length;
+  // ضربتين ثبات = نص ثانية لكل خطوة → حوالي 3–4 تبديلات في 1.7 ثانية
+  assert.ok(loads >= 3 && loads <= 5, `loads ${loads}`);
+  const lastLive = msgs.filter((m) => m.type === 'live').pop();
+  assert.equal(lastLive.beat.bpm, 240);
+  assert.equal(lastLive.beat.mode, 'manual');
   ws.close();
   await app.close();
 });

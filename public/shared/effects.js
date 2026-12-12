@@ -63,6 +63,7 @@ function decoded(st, key, obj) {
 
 export const SCRIPT_SAMPLE = `// متاح: x, y (مكان البكسل) · t (الزمن بالثواني) · w, h (حجم المصفوفة)
 // audio.bass · audio.mid · audio.treble · audio.level  (من 0 إلى 1)
+// beat.bpm · beat.pos (رقم الضربة العشري) · beat.phase (0→1 داخل الضربة) · beat.count
 // دوال مساعدة: hsv(h, s, v) · rgb('#ff0000') · lerp(a, b, k) · clamp(v) · noise(x, y)
 // ارجع [أحمر, أخضر, أزرق] كل قيمة من 0 إلى 1
 const d = Math.hypot(x - w / 2, y - h / 2);
@@ -270,9 +271,11 @@ export const EFFECTS = {
       { k: 'color', type: 'color', d: '#ffffff', label: 'اللون' },
       { k: 'rate', type: 'range', min: 0.5, max: 25, step: 0.1, d: 8, label: 'التردد (Hz)' },
       { k: 'duty', type: 'range', min: 0.02, max: 0.9, step: 0.01, d: 0.15, label: 'مدة الوميض' },
+      { k: 'sync', type: 'select', options: [['off', 'حر (بالتردد)'], ['1', 'مرة كل ضربة'], ['2', 'مرتين كل ضربة'], ['4', '4 كل ضربة'], ['0.5', 'كل ضربتين']], d: 'off', label: 'مع الإيقاع' },
     ],
-    render(out, { w, h, t, p }) {
-      const on = (t * p.rate) % 1 < p.duty;
+    render(out, { w, h, t, p, beat }) {
+      const phase = p.sync !== 'off' && beat ? (beat.pos * Number(p.sync)) % 1 : (t * p.rate) % 1;
+      const on = phase < p.duty;
       const [r, g, b] = on ? hex(p.color) : [0, 0, 0];
       for (let i = 0; i < w * h; i++) set(out, i, r, g, b);
     },
@@ -375,6 +378,50 @@ export const EFFECTS = {
       for (let i = 0; i < w * h; i++) set(out, i, c[0] * st.v, c[1] * st.v, c[2] * st.v);
     },
   },
+  beatflash: {
+    name: 'وميض الإيقاع',
+    params: [
+      { k: 'c1', type: 'color', d: '#ff0050', label: 'اللون 1' },
+      { k: 'c2', type: 'color', d: '#00b4ff', label: 'اللون 2' },
+      { k: 'every', type: 'select', options: [['1', 'كل ضربة'], ['2', 'كل ضربتين'], ['4', 'كل مازورة (4)']], d: '1', label: 'التكرار' },
+      { k: 'decay', type: 'range', min: 0.5, max: 12, step: 0.1, d: 4, label: 'سرعة الانطفاء' },
+      { k: 'alternate', type: 'bool', d: true, label: 'تبديل اللونين' },
+    ],
+    render(out, { w, h, p, beat }) {
+      const B = beat || { pos: 0 }, every = Number(p.every) || 1;
+      const n = Math.floor(B.pos / every), local = (B.pos / every) % 1;
+      const k = Math.exp(-local * p.decay);
+      const c = p.alternate && n % 2 ? hex(p.c2) : hex(p.c1);
+      for (let i = 0; i < w * h; i++) set(out, i, c[0] * k, c[1] * k, c[2] * k);
+    },
+  },
+
+  beatbars: {
+    name: 'أعمدة الإيقاع',
+    params: [
+      { k: 'color', type: 'color', d: '#ffffff', label: 'اللون' },
+      { k: 'count', type: 'range', min: 2, max: 16, step: 1, d: 4, label: 'عدد الأعمدة' },
+      { k: 'dir', type: 'select', options: [['h', 'أفقي'], ['v', 'رأسي']], d: 'h', label: 'الاتجاه' },
+      { k: 'order', type: 'select', options: [['seq', 'بالترتيب'], ['bounce', 'ذهاب وعودة'], ['random', 'عشوائي']], d: 'seq', label: 'الترتيب' },
+      { k: 'decay', type: 'range', min: 0, max: 12, step: 0.1, d: 3, label: 'سرعة الانطفاء' },
+      { k: 'rainbow', type: 'bool', d: false, label: 'ألوان متغيرة' },
+    ],
+    render(out, { w, h, p, beat }) {
+      const B = beat || { pos: 0 }, n = Math.max(1, Math.round(p.count));
+      const cnt = Math.floor(B.pos), k = Math.exp(-(B.pos % 1) * p.decay);
+      let idx;
+      if (p.order === 'bounce') { const m = Math.max(1, 2 * n - 2); const q = cnt % m; idx = q < n ? q : m - q; }
+      else if (p.order === 'random') idx = Math.floor(Math.abs(Math.sin(cnt * 12.9898) * 43758.5453) % n);
+      else idx = cnt % n;
+      const c = p.rainbow ? hsv(cnt * 0.618, 1, 1) : hex(p.color);
+      out.fill(0);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const bar = Math.floor(((p.dir === 'v' ? y / h : x / w)) * n);
+        if (bar === idx) set(out, y * w + x, c[0] * k, c[1] * k, c[2] * k);
+      }
+    },
+  },
+
   video: {
     name: 'فيديو / كاميرا',
     params: [
@@ -406,6 +453,21 @@ export const EFFECTS = {
     },
   },
 };
+
+// تفاعل الطبقة مع الإيقاع
+export const BEAT_MODES = [
+  ['none', 'بدون'], ['pulse', 'نبض كل ضربة'], ['pulse2', 'نبض كل ضربتين'], ['bar', 'نبض كل مازورة'], ['alt', 'ضربة وضربة'],
+];
+
+export function beatEnvelope(mode, beat) {
+  if (!beat || mode === 'none' || !mode) return 1;
+  const pos = beat.pos;
+  if (mode === 'pulse') return Math.pow(1 - (pos % 1), 2);
+  if (mode === 'pulse2') return Math.pow(1 - ((pos / 2) % 1), 2);
+  if (mode === 'bar') return Math.pow(1 - ((pos / 4) % 1), 2);
+  if (mode === 'alt') return Math.floor(pos) % 2 ? 0 : 1;
+  return 1;
+}
 
 export const BLENDS = [
   ['normal', 'عادي'], ['add', 'جمع'], ['max', 'الأفتح'], ['multiply', 'ضرب'], ['subtract', 'طرح'],

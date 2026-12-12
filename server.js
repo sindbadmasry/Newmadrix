@@ -14,6 +14,7 @@ import { ArtnetInput } from './engine/input.js';
 import { touchesScript } from './engine/script.js';
 import { renderTest, TEST_MODES } from './engine/testpattern.js';
 import { discover } from './engine/discovery.js';
+import { BeatClock } from './engine/beat.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
@@ -50,12 +51,13 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
   let audio = { level: 0, bass: 0, mid: 0, treble: 0, bands: [] };
   const inputs = { video: null };
   let fade = null; // { from, to, start, dur }
-  const cue = { active: false, index: -1, nextAt: 0 };
+  const cue = { active: false, index: -1, nextAt: 0, nextBeat: 0 };
   const stats = { fps: 0, frames: 0, lastStat: Date.now() };
   const t0 = performance.now();
   const now = () => (performance.now() - t0) / 1000;
   let running = true;
   const test = { mode: 'off', speed: 10 };
+  const beat = new BeatClock();
   let testFrame = new Float32Array(0);
   const pollListeners = new Set();
 
@@ -83,10 +85,14 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
     index = ((index % show.cues.length) + show.cues.length) % show.cues.length;
     const c = show.cues[index];
     const target = show.crossfader < 0.5 ? 'B' : 'A';
+    const fade = Math.max(0, Number(c.fade) || 0), hold = Number(c.hold) || 0;
+    // بالضربات: الانتقال والثبات يُحسبان بعدد الضربات حسب الـ BPM الحالي
+    const spb = show.cueUnit === 'beats' ? 60 / beat.bpm : 1;
     if (show.storage[c.place]) engineAction({ type: 'loadPlace', deck: target, place: c.place });
-    startFade(target === 'B' ? 1 : 0, Number(c.fade) || 0);
+    startFade(target === 'B' ? 1 : 0, fade * spb);
     cue.index = index;
-    cue.nextAt = now() + (Number(c.fade) || 0) + Math.max(0.1, Number(c.hold) || 0);
+    cue.nextAt = now() + fade + Math.max(0.1, hold);
+    cue.nextBeat = Math.round(beat.pos) + fade + Math.max(1, hold);
   }
 
   // ---------- التحكم من كونسول إضاءة (Art-Net In) ----------
@@ -132,9 +138,10 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
       show.crossfader = fade.from + (fade.to - fade.from) * k;
       if (k >= 1) fade = null;
     }
-    if (cue.active && t >= cue.nextAt) cueStart(cue.index + 1);
+    beat.advance(dt);
+    if (cue.active && (show.cueUnit === 'beats' ? beat.pos >= cue.nextBeat : t >= cue.nextAt)) cueStart(cue.index + 1);
 
-    let frame = mixer.render(show, t, dt, audio, inputs);
+    let frame = mixer.render(show, t, dt, audio, inputs, beat.state);
     if (test.mode !== 'off') {
       if (testFrame.length !== frame.length) testFrame = new Float32Array(frame.length);
       frame = renderTest(test, testFrame, patch, t);
@@ -162,6 +169,7 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
         input: { packets: artIn.packets, error: artIn.error, listening: !!artIn.sock },
         scriptErrors: mixer.errors,
         test,
+        beat: beat.state,
       });
     }
 
@@ -240,6 +248,11 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
         if (m.cmd === 'cueGo') { cue.active = true; cueStart(cue.index < 0 ? 0 : cue.index + 1); }
         if (m.cmd === 'cuePlayFrom') { cue.active = true; cueStart(m.index | 0); }
         if (m.cmd === 'cueStop') { cue.active = false; }
+        if (m.cmd === 'tap') beat.tap(now());
+        if (m.cmd === 'onset') beat.onset(now());
+        if (m.cmd === 'bpm') { beat.setBpm(m.value); beat.mode = 'manual'; }
+        if (m.cmd === 'beatMode' && ['auto', 'manual'].includes(m.mode)) beat.mode = m.mode;
+        if (m.cmd === 'beatAlign') beat.align(1);
         if (m.cmd === 'test' && TEST_MODES.includes(m.mode)) {
           test.mode = m.mode;
           if (m.speed > 0) test.speed = Math.min(200, Number(m.speed));

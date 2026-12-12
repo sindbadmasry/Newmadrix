@@ -8,7 +8,7 @@ export function uid() {
 }
 
 export function newLayer(effect = 'rainbow') {
-  return { id: uid(), effect, params: defaultParams(effect), opacity: 1, blend: 'normal', on: true };
+  return { id: uid(), effect, params: defaultParams(effect), opacity: 1, blend: 'normal', on: true, beat: 'none', tempo: false };
 }
 
 export function newSegment(over = {}) {
@@ -36,6 +36,8 @@ export function createShow() {
     output: { enabled: false, gamma: 1, sacnPriority: 100 },
     input: { enabled: false, universe: 0, channel: 1 },
     midi: [], // [{ target, kind: 'cc'|'note', ch, num }]
+    cueUnit: 'sec', // sec | beats
+    timeline: { events: [], source: 'song', offset: 0, song: '' }, // events: [{ id, t, place, fade }]
   };
 }
 
@@ -51,6 +53,9 @@ export function normalizeShow(s) {
   out.cues = s.cues || [];
   out.input = { ...d.input, ...(s.input || {}) };
   out.midi = Array.isArray(s.midi) ? s.midi : [];
+  out.cueUnit = s.cueUnit === 'beats' ? 'beats' : 'sec';
+  out.timeline = { ...d.timeline, ...(s.timeline || {}) };
+  if (!Array.isArray(out.timeline.events)) out.timeline.events = [];
   return out;
 }
 
@@ -58,7 +63,7 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 const findLayer = (s, deck, id) => s.decks[deck]?.layers.find((l) => l.id === id);
 
 // إجراءات تغيّر القيم فقط (لا تحتاج إعادة بناء الواجهة عند المرسِل)
-export const VALUE_ACTIONS = new Set(['setGlobal', 'setParam', 'setLayer', 'setSegment', 'setOutput', 'setCue', 'setInput']);
+export const VALUE_ACTIONS = new Set(['setGlobal', 'setParam', 'setLayer', 'setSegment', 'setOutput', 'setCue', 'setInput', 'setTimeline', 'setTlEvent']);
 
 export function applyAction(s, a) {
   switch (a.type) {
@@ -89,7 +94,7 @@ export function applyAction(s, a) {
       const l = findLayer(s, a.deck, a.id);
       if (!l) break;
       if (a.key === 'effect' && EFFECTS[a.value]) { l.effect = a.value; l.params = defaultParams(a.value); }
-      else if (['opacity', 'blend', 'on'].includes(a.key)) l[a.key] = a.value;
+      else if (['opacity', 'blend', 'on', 'beat', 'tempo'].includes(a.key)) l[a.key] = a.value;
       break;
     }
     case 'setParam': {
@@ -140,6 +145,28 @@ export function applyAction(s, a) {
       break;
     case 'setMidi':
       s.midi = Array.isArray(a.midi) ? a.midi : [];
+      break;
+    case 'setCueUnit':
+      s.cueUnit = a.value === 'beats' ? 'beats' : 'sec';
+      break;
+    case 'setTimeline':
+      if (['source', 'offset', 'song'].includes(a.key)) s.timeline[a.key] = a.value;
+      break;
+    case 'addTlEvent':
+      s.timeline.events.push({ id: a.id || uid(), t: Math.max(0, +a.t || 0), place: a.place | 0, fade: +a.fade || 0 });
+      s.timeline.events.sort((x, y) => x.t - y.t);
+      break;
+    case 'setTlEvent': {
+      const e = s.timeline.events.find((x) => x.id === a.id);
+      if (e && ['t', 'place', 'fade'].includes(a.key)) e[a.key] = +a.value || 0;
+      s.timeline.events.sort((x, y) => x.t - y.t);
+      break;
+    }
+    case 'removeTlEvent':
+      s.timeline.events = s.timeline.events.filter((x) => x.id !== a.id);
+      break;
+    case 'clearTimeline':
+      s.timeline.events = [];
       break;
     case 'addCue':
       s.cues.push({ place: a.place ?? 0, fade: 2, hold: 5 });

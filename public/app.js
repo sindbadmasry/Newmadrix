@@ -1,9 +1,11 @@
 // واجهة التحكم
-import { EFFECTS, BLENDS } from './shared/effects.js';
+import { EFFECTS, BLENDS, BEAT_MODES } from './shared/effects.js';
 import { applyAction, VALUE_ACTIONS, PLACES, uid, createShow } from './shared/state.js';
 import { createVideoSource } from './video.js';
 import { createMidi, midiTargets, describe as describeMidi } from './midi.js';
 import { createPatchUI } from './patch-ui.js';
+import { createAudio } from './audio.js';
+import { createTimeline } from './timeline.js';
 
 const $ = (s) => document.querySelector(s);
 
@@ -131,6 +133,7 @@ function updateTop() {
 }
 
 function updateLive(m) {
+  onBeatLive(m.beat);
   const testChanged = (live.test && live.test.mode) !== (m.test && m.test.mode);
   live = m;
   if (testChanged && ui.tab === 'patch') scheduleRender();
@@ -170,7 +173,7 @@ function renderAll() {
   updateTop();
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === ui.tab));
   const panel = $('#panel');
-  panel.replaceChildren(({ layers: renderLayers, storage: renderStorage, cues: renderCues, patch: patchUI.render, settings: renderSettings })[ui.tab]());
+  panel.replaceChildren(({ layers: renderLayers, storage: renderStorage, cues: renderCues, timeline: timeline.render, patch: patchUI.render, settings: renderSettings })[ui.tab]());
   ensureBitmaps();
 }
 
@@ -200,6 +203,8 @@ function renderLayers() {
         h('label', {}, 'الدمج ', h('select', { onchange: (e) => act({ type: 'setLayer', deck, id: l.id, key: 'blend', value: e.target.value }) }, opts(BLENDS, l.blend))),
         h('label', { class: 'param', style: 'min-width:200px' }, 'الشفافية',
           h('input', { type: 'range', min: 0, max: 1, step: 0.01, value: l.opacity, oninput: (e) => act({ type: 'setLayer', deck, id: l.id, key: 'opacity', value: +e.target.value }) })),
+        h('label', { title: 'شفافية الطبقة تنبض مع الإيقاع' }, '🥁 ', h('select', { onchange: (e) => act({ type: 'setLayer', deck, id: l.id, key: 'beat', value: e.target.value }) }, opts(BEAT_MODES, l.beat || 'none'))),
+        h('label', { title: 'سرعة المؤثر تتبع الـ BPM (عند 120 BPM = السرعة العادية)' }, h('input', { type: 'checkbox', checked: !!l.tempo, onchange: (e) => act({ type: 'setLayer', deck, id: l.id, key: 'tempo', value: e.target.checked }) }), ' السرعة مع BPM'),
         h('span', { style: 'flex:1' }),
         h('button', { class: 'small', title: 'لأعلى', onclick: () => act({ type: 'moveLayer', deck, id: l.id, dir: 1 }) }, '▲'),
         h('button', { class: 'small', title: 'لأسفل', onclick: () => act({ type: 'moveLayer', deck, id: l.id, dir: -1 }) }, '▼'),
@@ -364,11 +369,12 @@ function renderCues() {
       h('button', { onclick: () => send({ type: 'cmd', cmd: 'cueStop' }) }, 'إيقاف ■'),
       h('span', { id: 'cueStatus', class: 'muted' }, live.cue.active ? `يعمل — المشهد رقم ${live.cue.index + 1}` : 'متوقف'),
       h('span', { style: 'flex:1' }),
+      h('label', {}, 'الوحدة ', h('select', { onchange: (e) => act({ type: 'setCueUnit', value: e.target.value }) }, opts([['sec', 'ثواني'], ['beats', 'ضربات (مع الإيقاع)']], show.cueUnit))),
       h('button', { onclick: () => act({ type: 'addCue', place: show.storage.findIndex(Boolean) >= 0 ? show.storage.findIndex(Boolean) : 0 }) }, '+ إضافة خطوة'),
     ),
     h('p', { class: 'hint' }, 'كل خطوة تحمّل مشهدًا من البنك إلى الـ Deck غير الظاهر، ثم تنتقل إليه خلال "زمن الانتقال"، وتبقى عليه مدة "الثبات" ثم تنتقل للخطوة التالية. القائمة تتكرر تلقائيًا.'),
     h('table', {},
-      h('thead', {}, h('tr', {}, ['#', 'المشهد', 'الانتقال (ث)', 'الثبات (ث)', ''].map((t) => h('th', {}, t)))),
+      h('thead', {}, h('tr', {}, ['#', 'المشهد', ...(show.cueUnit === 'beats' ? ['الانتقال (ضربات)', 'الثبات (ضربات)'] : ['الانتقال (ث)', 'الثبات (ث)']), ''].map((t) => h('th', {}, t)))),
       h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colspan: 5, class: 'muted' }, 'القائمة فارغة. احفظ مشاهد في البنك أولاً ثم أضف خطوات.'))),
     ),
   );
@@ -444,44 +450,55 @@ $('#fileImport').onchange = async (e) => {
   e.target.value = '';
 };
 
-// ---------- تحليل الصوت ----------
-const mic = { on: false };
+// ---------- الصوت والإيقاع ----------
+const audio = createAudio({
+  onFrame: (a) => {
+    $('#audioMeter').style.width = `${Math.min(100, a.level * 250)}%`;
+    send({ type: 'audio', audio: a });
+  },
+  onOnset: () => send({ type: 'cmd', cmd: 'onset' }),
+});
 $('#btnMic').onclick = async () => {
-  if (mic.on) {
-    clearInterval(mic.timer); mic.stream.getTracks().forEach((t) => t.stop()); mic.ctx.close();
-    mic.on = false; $('#btnMic').classList.remove('on'); $('#audioMeter').style.width = '0';
-    send({ type: 'audio', audio: { level: 0, bass: 0, mid: 0, treble: 0, bands: [] } });
-    return;
-  }
-  try {
-    mic.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
-  } catch {
-    alert('تعذّر فتح الميكروفون. لازم تفتح الواجهة من نفس الجهاز (localhost) أو عبر HTTPS، وتسمح للمتصفح باستخدام الميكروفون.');
-    return;
-  }
-  mic.ctx = new AudioContext();
-  const src = mic.ctx.createMediaStreamSource(mic.stream);
-  mic.an = mic.ctx.createAnalyser(); mic.an.fftSize = 2048; mic.an.smoothingTimeConstant = 0.55;
-  src.connect(mic.an);
-  mic.freq = new Uint8Array(mic.an.frequencyBinCount);
-  mic.on = true; $('#btnMic').classList.add('on');
-  mic.timer = setInterval(sendAudio, 33);
+  try { $('#btnMic').classList.toggle('on', await audio.toggleMic()); }
+  catch { toast('تعذّر فتح الميكروفون. لازم تفتح الواجهة من نفس الجهاز (localhost) أو عبر HTTPS وتسمح باستخدامه.'); }
 };
 
-function sendAudio() {
-  mic.an.getByteFrequencyData(mic.freq);
-  const binHz = mic.ctx.sampleRate / mic.an.fftSize, F = mic.freq;
-  const avg = (f1, f2) => {
-    const a = Math.max(1, Math.floor(f1 / binHz)), b = Math.max(a, Math.min(F.length - 1, Math.ceil(f2 / binHz)));
-    let s = 0; for (let i = a; i <= b; i++) s += F[i];
-    return s / ((b - a + 1) * 255);
-  };
-  const bands = [];
-  for (let i = 0; i < 16; i++) bands.push(avg(40 * Math.pow(400, i / 16), 40 * Math.pow(400, (i + 1) / 16)));
-  const audio = { bass: avg(20, 150), mid: avg(150, 2000), treble: avg(2000, 10000), level: avg(20, 12000), bands };
-  $('#audioMeter').style.width = `${Math.min(100, audio.level * 250)}%`;
-  send({ type: 'audio', audio });
+// مؤشر الإيقاع: المحرّك يرسل الحالة 4 مرات/ث، والواجهة تكمل الحركة بين الرسائل
+const beatView = { pos: 0, bpm: 120, at: performance.now() };
+function onBeatLive(b) {
+  if (!b) return;
+  beatView.pos = b.pos; beatView.bpm = b.bpm; beatView.at = performance.now();
+  if (document.activeElement !== $('#bpmInput')) $('#bpmInput').value = b.bpm.toFixed(1);
+  $('#btnBeatAuto').classList.toggle('on', b.mode === 'auto');
+  $('#btnBeatAuto').title = b.mode === 'auto' ? `كشف تلقائي من الصوت · الثقة ${Math.round(b.confidence * 100)}%` : 'يدوي (TAP أو رقم)';
 }
+const beatDots = [...document.querySelectorAll('#beatDots i')];
+(function beatLoop() {
+  requestAnimationFrame(beatLoop);
+  const pos = beatView.pos + ((performance.now() - beatView.at) / 1000) * (beatView.bpm / 60);
+  const n = Math.floor(pos) % 4, on = pos % 1 < 0.18;
+  beatDots.forEach((d, i) => d.classList.toggle('on', i === n && on));
+})();
+const tap = () => {
+  send({ type: 'cmd', cmd: 'tap' });
+  $('#btnTap').classList.add('on'); setTimeout(() => $('#btnTap').classList.remove('on'), 90);
+};
+$('#btnTap').onclick = tap;
+$('#bpmInput').onchange = (e) => send({ type: 'cmd', cmd: 'bpm', value: +e.target.value });
+$('#btnBeatAuto').onclick = () => send({ type: 'cmd', cmd: 'beatMode', mode: $('#btnBeatAuto').classList.contains('on') ? 'manual' : 'auto' });
+// اختصار لوحة المفاتيح: T = TAP (لو مش بتكتب في خانة)
+window.addEventListener('keydown', (e) => {
+  if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName) || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === 't' || e.key === 'T' || e.key === 'ف') { e.preventDefault(); tap(); }
+});
+
+// ---------- التايم لاين ----------
+const timeline = createTimeline({
+  h, opts, act, send, toast, uid, ui, audio,
+  get show() { return show; },
+  get midi() { return midi; },
+  rerender: () => { if (ui.tab === 'timeline') scheduleRender(); },
+});
 
 // ---------- تبويب الباتش ----------
 const patchUI = createPatchUI({
@@ -499,6 +516,7 @@ const video = createVideoSource({
 });
 
 const midi = createMidi({
+  onTimecode: (seconds, rate) => timeline.onTimecode(seconds, rate),
   getMappings: () => show.midi,
   setMappings: (list) => act({ type: 'setMidi', midi: list }),
   onValue: (target, v) => {

@@ -1,5 +1,5 @@
 // الميكسر: يرسم طبقات كل Deck ثم يمزج A و B بالـ Crossfader
-import { EFFECTS } from '../public/shared/effects.js';
+import { EFFECTS, beatEnvelope } from '../public/shared/effects.js';
 import { runScript } from './script.js';
 
 export class Mixer {
@@ -27,27 +27,30 @@ export class Mixer {
     for (const layer of deck.layers) {
       alive.add(layer.id);
       if (!layer.on || layer.opacity <= 0) continue;
+      const opacity = layer.opacity * beatEnvelope(layer.beat, ctx.beat);
+      if (opacity <= 0) continue;
       const fx = EFFECTS[layer.effect];
       if (!fx) continue;
       let st = this.layerState.get(layer.id);
       if (!st || st.effect !== layer.effect) { st = { effect: layer.effect }; this.layerState.set(layer.id, st); }
       this.tmp.fill(0);
       try {
-        fx.render(this.tmp, { ...ctx, p: layer.params, st });
+        const t = layer.tempo && ctx.beat ? ctx.beat.pos / 2 : ctx.t;
+        fx.render(this.tmp, { ...ctx, t, p: layer.params, st });
       } catch (e) {
         continue; // مؤثر معطوب لا يوقف العرض كله
       }
       if (st.error) this.errors[layer.id] = st.error;
-      blend(dst, this.tmp, layer.opacity, layer.blend);
+      blend(dst, this.tmp, opacity, layer.blend);
     }
     return alive;
   }
 
-  render(show, t, dt, audio, inputs = {}) {
+  render(show, t, dt, audio, inputs = {}, beat = null) {
     const { w, h } = show.matrix;
     this.ensure(w, h);
     this.errors = {};
-    const ctx = { w, h, t, dt, audio, inputs, runScript };
+    const ctx = { w, h, t, dt, audio, inputs, runScript, beat };
     const a = this.renderDeck(show.decks.A, this.A, ctx);
     const b = this.renderDeck(show.decks.B, this.B, ctx);
     // تنظيف حالات الطبقات المحذوفة

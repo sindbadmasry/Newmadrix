@@ -22,6 +22,13 @@
       <button id="btnBlackout" class="toggle danger">إطفاء كامل</button>
       <label class="master">الماستر <input id="master" type="range" min="0" max="1" step="0.01"></label>
       <span class="meter"><span id="audioMeter"></span></span>
+      <span class="bpm-box">
+        <span id="beatDots" class="beat-dots"><i></i><i></i><i></i><i></i></span>
+        <input id="bpmInput" type="number" min="40" max="240" step="0.1" value="120" title="BPM">
+        <span class="muted">BPM</span>
+        <button id="btnTap" title="اضغط مع الإيقاع (أو حرف T)">TAP</button>
+        <button id="btnBeatAuto" class="toggle on" title="كشف الإيقاع تلقائيًا من الصوت">تلقائي</button>
+      </span>
     </div>
   </header>
 
@@ -69,6 +76,7 @@
       <button data-tab="layers" class="active">الطبقات والمؤثرات</button>
       <button data-tab="storage">بنك المشاهد</button>
       <button data-tab="cues">قائمة التشغيل</button>
+      <button data-tab="timeline">التايم لاين</button>
       <button data-tab="patch">الباتش</button>
       <button data-tab="settings">الإعدادات</button>
     </nav>
