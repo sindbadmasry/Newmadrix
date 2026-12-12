@@ -122,3 +122,5 @@ fieldset { min-width: 0; }
 fieldset .param { flex-wrap: wrap; }
 fieldset .param input[type=number] { width: 64px; }
 a { color: inherit; text-decoration: none; }
+.param > span { flex-shrink: 0; }
+.param input[type=range] { min-width: 60px; }
