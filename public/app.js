@@ -3,11 +3,9 @@ import { EFFECTS, BLENDS } from './shared/effects.js';
 import { applyAction, VALUE_ACTIONS, PLACES, uid, createShow } from './shared/state.js';
 import { createVideoSource } from './video.js';
 import { createMidi, midiTargets, describe as describeMidi } from './midi.js';
+import { createPatchUI } from './patch-ui.js';
 
 const $ = (s) => document.querySelector(s);
-const ORDERS = ['RGB', 'RBG', 'GRB', 'GBR', 'BRG', 'BGR', 'RGBW', 'GRBW', 'W'];
-const WIRINGS = [['rows-serp', 'صفوف متعرجة (Snake)'], ['rows', 'صفوف عادية'], ['cols-serp', 'أعمدة متعرجة'], ['cols', 'أعمدة عادية']];
-const CORNERS = [['tl', 'أعلى يسار'], ['tr', 'أعلى يمين'], ['bl', 'أسفل يسار'], ['br', 'أسفل يمين']];
 
 let show = null;
 let ws = null;
@@ -44,6 +42,7 @@ function connect() {
   ws.onmessage = (ev) => {
     if (typeof ev.data !== 'string') return drawFrames(ev.data);
     const m = JSON.parse(ev.data);
+    if (patchUI.onMessage(m)) return;
     if (m.type === 'state') {
       show = m.show; ui.local = m.local !== false; renderAll();
       if (show.midi.length) midi.enable();
@@ -115,22 +114,7 @@ function draw(cv, rgb, w, hh, main) {
     for (let y = 0; y <= hh; y++) { ctx.moveTo(0, y * cell); ctx.lineTo(w * cell, y * cell); }
     ctx.stroke();
   }
-  if (main && ui.tab === 'patch' && show) drawPatchOverlay(ctx, cell);
-}
-
-function drawPatchOverlay(ctx, cell) {
-  const colors = ['#ffd000', '#00e5ff', '#ff4dd2', '#7dff4d', '#ff8a3d'];
-  show.patch.segments.forEach((s, i) => {
-    const c = colors[i % colors.length];
-    ctx.strokeStyle = c; ctx.lineWidth = Math.max(2, cell * 0.25);
-    ctx.strokeRect(s.x * cell, s.y * cell, s.w * cell, s.h * cell);
-    const sx = s.corner === 'tr' || s.corner === 'br' ? s.x + s.w - 1 : s.x;
-    const sy = s.corner === 'bl' || s.corner === 'br' ? s.y + s.h - 1 : s.y;
-    ctx.fillStyle = c; ctx.beginPath();
-    ctx.arc((sx + 0.5) * cell, (sy + 0.5) * cell, Math.max(3, cell * 0.4), 0, Math.PI * 2); ctx.fill();
-    ctx.font = `${Math.max(11, cell)}px sans-serif`;
-    ctx.fillText(`${s.name} U${s.universe}`, s.x * cell + 4, (s.y + s.h) * cell - 4);
-  });
+  if (main && ui.tab === 'patch' && show) patchUI.overlay(ctx, cell);
 }
 
 // ---------- الشريط العلوي ----------
@@ -147,7 +131,9 @@ function updateTop() {
 }
 
 function updateLive(m) {
+  const testChanged = (live.test && live.test.mode) !== (m.test && m.test.mode);
   live = m;
+  if (testChanged && ui.tab === 'patch') scheduleRender();
   if (show) show.crossfader = m.crossfader;
   if (document.activeElement !== $('#crossfader')) $('#crossfader').value = m.crossfader;
   const o = m.out || {};
@@ -184,7 +170,7 @@ function renderAll() {
   updateTop();
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === ui.tab));
   const panel = $('#panel');
-  panel.replaceChildren(({ layers: renderLayers, storage: renderStorage, cues: renderCues, patch: renderPatch, settings: renderSettings })[ui.tab]());
+  panel.replaceChildren(({ layers: renderLayers, storage: renderStorage, cues: renderCues, patch: patchUI.render, settings: renderSettings })[ui.tab]());
   ensureBitmaps();
 }
 
@@ -388,46 +374,6 @@ function renderCues() {
   );
 }
 
-function renderPatch() {
-  const seg = (s, key, type = 'number', extra = {}) => h('input', {
-    type, value: s[key], ...extra,
-    onchange: (e) => act({ type: 'setSegment', id: s.id, key, value: type === 'number' ? +e.target.value : e.target.value }, true),
-  });
-  const sel = (s, key, list) => h('select', { onchange: (e) => act({ type: 'setSegment', id: s.id, key, value: e.target.value }, true) }, opts(list, s[key]));
-  const o = live.out || {};
-  return h('div', {},
-    h('div', { class: 'row' },
-      h('button', { onclick: () => confirm('استبدال الباتش الحالي بباتش تلقائي يغطي المصفوفة كاملة؟') && act({ type: 'autoPatch', protocol: 'artnet', id: uid() }) }, 'باتش تلقائي Art-Net'),
-      h('button', { onclick: () => confirm('استبدال الباتش الحالي بباتش تلقائي يغطي المصفوفة كاملة؟') && act({ type: 'autoPatch', protocol: 'sacn', id: uid() }) }, 'باتش تلقائي sACN'),
-      h('button', { onclick: () => act({ type: 'addSegment', seg: { id: uid(), name: `خرج ${show.patch.segments.length + 1}`, w: show.matrix.w, h: show.matrix.h } }) }, '+ إضافة جزء'),
-      h('span', { class: 'muted' }, `الإجمالي: ${o.pixels ?? 0} بكسل · ${o.universes ?? 0} يونيفرس · ${o.channels ?? 0} قناة`),
-    ),
-    h('p', { class: 'hint' },
-      'كل "جزء" مستطيل من المصفوفة متوصّل بكنترولر واحد. البكسلات تُرقّم حسب التوصيل ونقطة البداية (الدائرة الملونة على الخرج الرئيسي). ',
-      'لو البكسلات زادت عن سعة اليونيفرس تكمّل تلقائيًا في اليونيفرس التالي. ',
-      'عنوان IP: 255.255.255.255 = بث لكل الشبكة (Art-Net). لـ sACN اتركه فارغًا للإرسال Multicast.'),
-    h('div', { style: 'overflow-x:auto' }, h('table', {},
-      h('thead', {}, h('tr', {}, ['الاسم', 'البروتوكول', 'IP', 'Universe', 'القناة', 'X', 'Y', 'العرض', 'الارتفاع', 'التوصيل', 'البداية', 'ترتيب الألوان', 'بكسل/يونيفرس', ''].map((t) => h('th', {}, t)))),
-      h('tbody', {}, show.patch.segments.map((s) => h('tr', {},
-        h('td', {}, seg(s, 'name', 'text', { style: 'width:90px' })),
-        h('td', {}, sel(s, 'protocol', [['artnet', 'Art-Net'], ['sacn', 'sACN']])),
-        h('td', {}, seg(s, 'ip', 'text', { style: 'width:130px', placeholder: 'Multicast' })),
-        h('td', {}, seg(s, 'universe', 'number', { min: 0, max: 32767 })),
-        h('td', {}, seg(s, 'channel', 'number', { min: 1, max: 512 })),
-        h('td', {}, seg(s, 'x', 'number', { min: 0 })),
-        h('td', {}, seg(s, 'y', 'number', { min: 0 })),
-        h('td', {}, seg(s, 'w', 'number', { min: 1 })),
-        h('td', {}, seg(s, 'h', 'number', { min: 1 })),
-        h('td', {}, sel(s, 'wiring', WIRINGS)),
-        h('td', {}, sel(s, 'corner', CORNERS)),
-        h('td', {}, sel(s, 'order', ORDERS.map((x) => [x, x]))),
-        h('td', {}, seg(s, 'ppu', 'number', { min: 1, max: 512 })),
-        h('td', {}, h('button', { class: 'small del', onclick: () => act({ type: 'removeSegment', id: s.id }) }, '✕')),
-      ))),
-    )),
-  );
-}
-
 function renderSettings() {
   const wIn = h('input', { type: 'number', min: 1, max: 1024, value: show.matrix.w });
   const hIn = h('input', { type: 'number', min: 1, max: 1024, value: show.matrix.h });
@@ -536,6 +482,14 @@ function sendAudio() {
   $('#audioMeter').style.width = `${Math.min(100, audio.level * 250)}%`;
   send({ type: 'audio', audio });
 }
+
+// ---------- تبويب الباتش ----------
+const patchUI = createPatchUI({
+  h, opts, act, send, toast, uid, renderAll, ui,
+  get show() { return show; },
+  get live() { return live; },
+});
+patchUI.attachCanvas($('#cvOut'));
 
 // ---------- الفيديو و MIDI ----------
 const video = createVideoSource({

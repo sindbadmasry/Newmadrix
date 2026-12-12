@@ -14,6 +14,9 @@ import { artDmxPacket, sacnPacket } from '../engine/output.js';
 import { runScript, touchesScript } from '../engine/script.js';
 import { parseArtDmx } from '../engine/input.js';
 import { start } from '../server.js';
+import { segmentBounds, parsePointsCsv } from '../public/shared/geometry.js';
+import { renderTest } from '../engine/testpattern.js';
+import { artPollPacket, parsePollReply, discover } from '../engine/discovery.js';
 
 let passed = 0;
 async function test(name, fn) {
@@ -271,6 +274,100 @@ await test('console control via Art-Net input (master, place, blackout)', async 
   const lastLive = msgs.filter((m) => m.type === 'live').pop();
   assert.ok(lastLive.input.listening && lastLive.input.packets >= 2);
   sock.close(); ws.close();
+  await app.close();
+});
+
+
+await test('free-form segment: points, bounds, CSV import', () => {
+  const s = { x: 2, y: 1, points: [[0, 0], [3, 2], [1, 1]] };
+  assert.deepEqual(segmentCoords(s), [[2, 1], [5, 3], [3, 2]]);
+  assert.deepEqual(segmentBounds(s), { x: 2, y: 1, w: 4, h: 3 });
+  assert.deepEqual(parsePointsCsv('x,y\n1,2\n\n 3 ; 4\n5\t6\nbad'), [[1, 2], [3, 4], [5, 6]]);
+  const show = createShow();
+  show.matrix = { w: 8, h: 8 };
+  show.patch.segments = [{ ...show.patch.segments[0], x: 0, y: 0, points: [[7, 7], [0, 0]] }];
+  const p = buildPatch(show);
+  assert.equal(p.pixels, 2);
+  const frame = new Float32Array(64 * 3); frame[63 * 3] = 1; // البكسل (7,7) أحمر
+  fillDmx(p, frame, 1);
+  assert.equal(p.universes[0].data[0], 255); // أول بكسل في الشريط
+  assert.equal(p.universes[0].data[3], 0);
+});
+
+await test('test patterns: walk follows wiring order, universe colors, solid', () => {
+  const show = createShow();
+  show.matrix = { w: 3, h: 2 };
+  show.patch.segments = [{ ...show.patch.segments[0], w: 3, h: 2, wiring: 'rows-serp', corner: 'tl', ppu: 3 }];
+  const p = buildPatch(show);
+  const f = new Float32Array(18);
+  const lit = (t) => { renderTest({ mode: 'walk', speed: 1 }, f, p, t); return [...Array(6).keys()].filter((i) => f[i * 3] === 1 && f[i * 3 + 1] === 1); };
+  // الترتيب المتعرج: (0,0)(1,0)(2,0)(2,1)(1,1)(0,1) → فهارس 0,1,2,5,4,3
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map((t) => lit(t)[0]), [0, 1, 2, 5, 4, 3]);
+  renderTest({ mode: 'universes' }, f, p, 0);
+  assert.notDeepEqual([...f.slice(0, 3)], [...f.slice(9, 12)]); // البكسل 4 في يونيفرس تاني (3 بكسل/يونيفرس)
+  renderTest({ mode: 'red' }, f, p, 0);
+  assert.deepEqual([...f.slice(0, 6)], [1, 0, 0, 1, 0, 0]);
+});
+
+function fakePollReply({ ip = [10, 0, 0, 50], net = 0, sub = 1, outs = [0, 3], name = 'Node1', long = 'Pixel Controller', bind = 1 } = {}) {
+  const m = Buffer.alloc(239);
+  m.write('Art-Net\0', 0, 'latin1'); m.writeUInt16LE(0x2100, 8);
+  ip.forEach((b, i) => (m[10 + i] = b)); m.writeUInt16LE(6454, 14);
+  m[18] = net; m[19] = sub;
+  m.write(name, 26, 'latin1'); m.write(long, 44, 'latin1');
+  m.writeUInt16BE(outs.length, 172);
+  outs.forEach((u, i) => { m[174 + i] = 0x80; m[190 + i] = u; });
+  [0xde, 0xad, 0xbe, 0xef, 0, 1].forEach((b, i) => (m[201 + i] = b));
+  m[212] = bind;
+  return m;
+}
+
+await test('ArtPoll packet and ArtPollReply parsing', () => {
+  const p = artPollPacket();
+  assert.equal(p.toString('latin1', 0, 8), 'Art-Net\0');
+  assert.equal(p.readUInt16LE(8), 0x2000);
+  assert.equal(p.readUInt16BE(10), 14);
+  const n = parsePollReply(fakePollReply());
+  assert.equal(n.ip, '10.0.0.50');
+  assert.equal(n.shortName, 'Node1');
+  assert.equal(n.longName, 'Pixel Controller');
+  assert.deepEqual(n.universes, [16, 19]);
+  assert.equal(n.mac, 'de:ad:be:ef:00:01');
+  assert.equal(parsePollReply(p), null);
+});
+
+await test('discovery finds a controller and merges its ports', async () => {
+  const node = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+  await new Promise((r) => node.bind(16454, '127.0.0.1', r));
+  node.on('message', (m, r) => {
+    if (m.readUInt16LE(8) !== 0x2000) return;
+    node.send(fakePollReply({ bind: 1, outs: [0, 1] }), 16455, r.address);
+    node.send(fakePollReply({ bind: 2, outs: [2] }), 16455, r.address);
+  });
+  const nodes = await discover({ timeout: 500, listenPort: 16455, sendPort: 16454, targets: ['127.0.0.1'] });
+  node.close();
+  assert.equal(nodes.length, 1);
+  assert.deepEqual(nodes[0].universes, [16, 17, 18]);
+});
+
+await test('engine: test mode overrides output, DMX monitor returns values', async () => {
+  const showFile = path.join(os.tmpdir(), `pm-tm-${process.pid}.json`);
+  const app = await start({ port: 0, host: '127.0.0.1', showFile, log: () => {} });
+  const ws = new WebSocket(`ws://127.0.0.1:${app.port}`);
+  const msgs = [];
+  ws.on('message', (d, bin) => { if (!bin) msgs.push(JSON.parse(d)); });
+  await new Promise((r) => ws.once('open', r));
+  ws.send(JSON.stringify({ type: 'action', action: { type: 'replaceShow', show: createShow() } }));
+  ws.send(JSON.stringify({ type: 'cmd', cmd: 'test', mode: 'green' }));
+  await new Promise((r) => setTimeout(r, 300));
+  ws.send(JSON.stringify({ type: 'cmd', cmd: 'dmx', index: 0 }));
+  await new Promise((r) => setTimeout(r, 200));
+  const dmx = msgs.filter((m) => m.type === 'dmx').pop();
+  const data = Buffer.from(dmx.data, 'base64');
+  assert.deepEqual([...data.subarray(0, 6)], [0, 255, 0, 0, 255, 0]);
+  assert.equal(dmx.list.length, 4);
+  assert.ok(msgs.some((m) => m.type === 'live' && m.test.mode === 'green'));
+  ws.close();
   await app.close();
 });
 

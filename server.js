@@ -12,6 +12,8 @@ import { buildPatch, fillDmx } from './engine/patch.js';
 import { Output } from './engine/output.js';
 import { ArtnetInput } from './engine/input.js';
 import { touchesScript } from './engine/script.js';
+import { renderTest, TEST_MODES } from './engine/testpattern.js';
+import { discover } from './engine/discovery.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
@@ -53,6 +55,9 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
   const t0 = performance.now();
   const now = () => (performance.now() - t0) / 1000;
   let running = true;
+  const test = { mode: 'off', speed: 10 };
+  let testFrame = new Float32Array(0);
+  const pollListeners = new Set();
 
   function startFade(to, dur) {
     if (!(dur > 0)) { show.crossfader = to; fade = null; return; }
@@ -87,6 +92,7 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
   // ---------- التحكم من كونسول إضاءة (Art-Net In) ----------
   const dmxIn = { last: [], fadeTime: 2 };
   const artIn = new ArtnetInput({
+    onPollReply: (m) => { for (const fn of pollListeners) fn(m); },
     isOwn: (r) => {
       try { return r.port === output.sock.address().port; } catch { return false; }
     },
@@ -128,12 +134,16 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
     }
     if (cue.active && t >= cue.nextAt) cueStart(cue.index + 1);
 
-    const frame = mixer.render(show, t, dt, audio, inputs);
-
-    if (show.output.enabled) {
-      fillDmx(patch, frame, Number(show.output.gamma) || 1);
-      output.send(patch.universes, Number(show.output.sacnPriority) || 100);
+    let frame = mixer.render(show, t, dt, audio, inputs);
+    if (test.mode !== 'off') {
+      if (testFrame.length !== frame.length) testFrame = new Float32Array(frame.length);
+      frame = renderTest(test, testFrame, patch, t);
     }
+
+    // نملأ قنوات DMX دائمًا (لشاشة المراقبة)، ونرسل فقط لو الإرسال شغال
+    // أنماط الاختبار بدون جاما حتى تظهر القيم كما هي (255)
+    fillDmx(patch, frame, test.mode !== 'off' ? 1 : Number(show.output.gamma) || 1);
+    if (show.output.enabled) output.send(patch.universes, Number(show.output.sacnPriority) || 100);
 
     if (t - lastPreview >= 1 / 30 && wss.clients.size) {
       lastPreview = t;
@@ -151,6 +161,7 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
         out: { packets: output.packets, error: output.lastError, universes: patch.universes.length, channels: patch.channels, pixels: patch.pixels },
         input: { packets: artIn.packets, error: artIn.error, listening: !!artIn.sock },
         scriptErrors: mixer.errors,
+        test,
       });
     }
 
@@ -229,6 +240,26 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
         if (m.cmd === 'cueGo') { cue.active = true; cueStart(cue.index < 0 ? 0 : cue.index + 1); }
         if (m.cmd === 'cuePlayFrom') { cue.active = true; cueStart(m.index | 0); }
         if (m.cmd === 'cueStop') { cue.active = false; }
+        if (m.cmd === 'test' && TEST_MODES.includes(m.mode)) {
+          test.mode = m.mode;
+          if (m.speed > 0) test.speed = Math.min(200, Number(m.speed));
+        }
+        if (m.cmd === 'dmx') {
+          const i = Math.max(0, Math.min(patch.universes.length - 1, m.index | 0));
+          const u = patch.universes[i];
+          ws.send(JSON.stringify({
+            type: 'dmx', index: i,
+            list: patch.universes.map((x) => `${x.protocol === 'sacn' ? 'sACN' : 'Art-Net'} ${x.universe} → ${x.ip || 'Multicast'}`),
+            data: u ? Buffer.from(u.data).toString('base64') : '',
+          }));
+        }
+        if (m.cmd === 'discover') {
+          discover({
+            register: (fn) => { pollListeners.add(fn); return () => pollListeners.delete(fn); },
+          }).then((nodes) => {
+            if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'discovered', nodes }));
+          });
+        }
       }
     });
   });

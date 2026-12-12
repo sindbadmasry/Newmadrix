@@ -1,23 +1,7 @@
 // الباتش: يحوّل بكسلات المصفوفة إلى قنوات DMX موزعة على Universes
+import { segmentCoords } from '../public/shared/geometry.js';
 
-export function segmentCoords(s) {
-  const pts = [];
-  const rows = String(s.wiring).startsWith('rows');
-  const serp = String(s.wiring).endsWith('serp');
-  const outer = rows ? s.h : s.w, inner = rows ? s.w : s.h;
-  const right = s.corner === 'tr' || s.corner === 'br';
-  const bottom = s.corner === 'bl' || s.corner === 'br';
-  for (let o = 0; o < outer; o++) {
-    for (let i = 0; i < inner; i++) {
-      const ii = serp && o % 2 ? inner - 1 - i : i;
-      let lx = rows ? ii : o, ly = rows ? o : ii;
-      if (right) lx = s.w - 1 - lx;
-      if (bottom) ly = s.h - 1 - ly;
-      pts.push([s.x + lx, s.y + ly]);
-    }
-  }
-  return pts;
-}
+export { segmentCoords };
 
 const ORDERS = {
   RGB: [0, 1, 2], RBG: [0, 2, 1], GRB: [1, 0, 2], GBR: [1, 2, 0], BRG: [2, 0, 1], BGR: [2, 1, 0],
@@ -29,10 +13,10 @@ export const ORDER_NAMES = Object.keys(ORDERS);
 export function buildPatch(show) {
   const { w, h } = show.matrix;
   const universes = new Map(); // key -> { protocol, ip, universe, data }
-  const map = []; // [pixelIndex, data(Uint8Array), slot, orderArray]
+  const map = []; // [pixelIndex, data(Uint8Array), slot, orderArray, universeIndex, segmentIndex]
   let channels = 0;
 
-  for (const s of show.patch.segments) {
+  show.patch.segments.forEach((s, segIndex) => {
     const order = ORDERS[s.order] || ORDERS.RGB;
     const cpp = order.length;
     const start = Math.max(0, Math.min(511, (s.channel | 0) - 1));
@@ -50,12 +34,12 @@ export function buildPatch(show) {
       }
       const key = `${s.protocol}|${s.ip}|${uni}`;
       let u = universes.get(key);
-      if (!u) { u = { protocol: s.protocol, ip: s.ip, universe: uni, data: new Uint8Array(512) }; universes.set(key, u); }
+      if (!u) { u = { protocol: s.protocol, ip: s.ip, universe: uni, data: new Uint8Array(512), index: universes.size }; universes.set(key, u); }
       const inside = x >= 0 && y >= 0 && x < w && y < h;
-      map.push([inside ? y * w + x : -1, u.data, slot, order]);
+      map.push([inside ? y * w + x : -1, u.data, slot, order, u.index, segIndex]);
       channels += cpp;
     });
-  }
+  });
   return { universes: [...universes.values()], map, channels, pixels: map.length };
 }
 

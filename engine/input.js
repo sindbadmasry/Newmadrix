@@ -16,8 +16,9 @@ export function parseArtDmx(m) {
 }
 
 export class ArtnetInput {
-  constructor({ onDmx, isOwn }) {
+  constructor({ onDmx, isOwn, onPollReply }) {
     this.onDmx = onDmx;
+    this.onPollReply = onPollReply;
     this.isOwn = isOwn;
     this.sock = null;
     this.error = null;
@@ -31,6 +32,7 @@ export class ArtnetInput {
       sock.on('error', (e) => { this.error = e.message; this.close(); });
       sock.on('message', (m, rinfo) => {
         if (this.isOwn(rinfo)) return; // تجاهل ما يرسله البرنامج نفسه
+        if (m.length > 9 && m.readUInt16LE(8) === 0x2100) { this.onPollReply?.(m); return; }
         const pkt = parseArtDmx(m);
         if (!pkt) return;
         this.packets++;
