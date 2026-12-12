@@ -10,6 +10,13 @@ import { createShow, normalizeShow, applyAction } from './public/shared/state.js
 import { Mixer } from './engine/mixer.js';
 import { buildPatch, fillDmx } from './engine/patch.js';
 import { Output } from './engine/output.js';
+import { listSerialPorts } from './engine/usbdmx.js';
+
+function universeLabel(x) {
+  if (x.protocol === 'ddp') return `DDP → ${x.ip || '(بدون IP)'} · ${x.data.length / x.bpp} بكسل`;
+  if (x.protocol === 'usbdmx') return `USB-DMX → ${x.ip || '(بدون منفذ)'}`;
+  return `${x.protocol === 'sacn' ? 'sACN' : 'Art-Net'} ${x.universe} → ${x.ip || 'Multicast'}`;
+}
 import { ArtnetInput } from './engine/input.js';
 import { touchesScript } from './engine/script.js';
 import { renderTest, TEST_MODES } from './engine/testpattern.js';
@@ -272,9 +279,12 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
           const u = patch.universes[i];
           ws.send(JSON.stringify({
             type: 'dmx', index: i,
-            list: patch.universes.map((x) => `${x.protocol === 'sacn' ? 'sACN' : 'Art-Net'} ${x.universe} → ${x.ip || 'Multicast'}`),
-            data: u ? Buffer.from(u.data).toString('base64') : '',
+            list: patch.universes.map(universeLabel),
+            data: u ? Buffer.from(u.data.subarray(0, 512)).toString('base64') : '',
           }));
+        }
+        if (m.cmd === 'serialPorts') {
+          listSerialPorts().then((r) => { if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'serialPorts', ...r })); });
         }
         if (m.cmd === 'discover') {
           discover({
@@ -299,7 +309,7 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
           running = false;
           saveNow();
           artIn.close();
-          try { output.sock.close(); } catch {}
+          output.close();
           for (const c of wss.clients) c.terminate();
           return new Promise((r) => server.close(() => r()));
         },

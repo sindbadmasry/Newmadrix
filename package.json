@@ -12,12 +12,14 @@
     "dist": "electron-builder --win --x64 --publish never"
   },
   "dependencies": {
+    "serialport": "^13.0.0",
     "ws": "^8.18.0"
   },
   "engines": {
     "node": ">=18"
   },
   "devDependencies": {
+    "@serialport/binding-mock": "^10.2.2",
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0"
   },
@@ -55,6 +57,10 @@
     },
     "portable": {
       "artifactName": "PixelMapper-Portable-${version}.exe"
-    }
+    },
+    "npmRebuild": false,
+    "asarUnpack": [
+      "node_modules/@serialport/bindings-cpp/**"
+    ]
   }
 }

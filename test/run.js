@@ -10,7 +10,12 @@ import { EFFECTS, defaultParams } from '../public/shared/effects.js';
 import { createShow, applyAction } from '../public/shared/state.js';
 import { Mixer } from '../engine/mixer.js';
 import { buildPatch, fillDmx, segmentCoords } from '../engine/patch.js';
-import { artDmxPacket, sacnPacket } from '../engine/output.js';
+import { artDmxPacket, sacnPacket, ddpPackets, DDP_CHUNK } from '../engine/output.js';
+import { enttecPacket, UsbDmxOutput, isSerialPath } from '../engine/usbdmx.js';
+import { createRequire } from 'node:module';
+// نحمّل نسخة CommonJS زي ما serialport بيعمل، علشان يبقى نفس سجل المنافذ الوهمية
+const { SerialPortMock } = createRequire(import.meta.url)('serialport');
+const { MockBinding } = createRequire(import.meta.url)('@serialport/binding-mock');
 import { runScript, touchesScript } from '../engine/script.js';
 import { parseArtDmx } from '../engine/input.js';
 import { start } from '../server.js';
@@ -511,6 +516,95 @@ await test('cue list counted in beats and timeline actions', async () => {
   assert.equal(lastLive.beat.mode, 'manual');
   ws.close();
   await app.close();
+});
+
+await test('DDP packets: header, chunks and push flag', () => {
+  const data = new Uint8Array(1000 * 3).map((_, i) => i & 255); // 1000 بكسل = 3000 بايت
+  const pk = ddpPackets(data, 5);
+  assert.equal(pk.length, Math.ceil(3000 / DDP_CHUNK));
+  pk.forEach((p, i) => {
+    const last = i === pk.length - 1;
+    assert.equal(p[0], last ? 0x41 : 0x40);
+    assert.equal(p[1], 5);
+    assert.equal(p[2], 0x0b);
+    assert.equal(p[3], 1);
+    assert.equal(p.readUInt32BE(4), i * DDP_CHUNK);
+    assert.equal(p.readUInt16BE(8), p.length - 10);
+    assert.equal(p[10], data[i * DDP_CHUNK]);
+  });
+  assert.equal(pk.reduce((n, p) => n + p.length - 10, 0), 3000);
+  assert.equal(ddpPackets(new Uint8Array(8), 1, 4)[0][2], 0x1b);
+});
+
+await test('DDP patch: one buffer per IP, start pixel offset, no universe spill', () => {
+  const show = createShow();
+  show.matrix = { w: 40, h: 20 };
+  show.patch.segments = [
+    { id: 'a', protocol: 'ddp', ip: '10.0.0.5', channel: 1, x: 0, y: 0, w: 40, h: 10, wiring: 'rows', corner: 'tl', order: 'RGB' },
+    { id: 'b', protocol: 'ddp', ip: '10.0.0.5', channel: 401, x: 0, y: 10, w: 40, h: 10, wiring: 'rows', corner: 'tl', order: 'GRB' },
+  ];
+  const p = buildPatch(show);
+  assert.equal(p.universes.length, 1);
+  assert.equal(p.universes[0].data.length, 800 * 3);
+  const frame = new Float32Array(40 * 20 * 3);
+  frame[(10 * 40) * 3] = 1; // أول بكسل في الجزء الثاني: أحمر
+  fillDmx(p, frame);
+  const d = p.universes[0].data;
+  assert.deepEqual([...d.subarray(400 * 3, 400 * 3 + 3)], [0, 255, 0]); // GRB
+});
+
+await test('DDP sends to UDP 4048 with push on the last packet', async () => {
+  const rx = dgram.createSocket('udp4');
+  await new Promise((r) => rx.bind(4048, '127.0.0.1', r));
+  const got = [];
+  rx.on('message', (m) => got.push(m));
+  const { Output } = await import('../engine/output.js');
+  const out = new Output();
+  await new Promise((r) => setTimeout(r, 50));
+  out.send([{ protocol: 'ddp', ip: '127.0.0.1', universe: 0, bpp: 3, data: new Uint8Array(600 * 3).fill(7) }], 100);
+  await new Promise((r) => setTimeout(r, 150));
+  out.close(); rx.close();
+  assert.equal(got.length, 2);
+  assert.equal(got[1][0] & 1, 1);
+  assert.equal(got[0][10], 7);
+});
+
+await test('USB-DMX: Enttec packet, serial path check, mock port write', async () => {
+  const data = new Uint8Array(512); data[0] = 11; data[511] = 99;
+  const pk = enttecPacket(data);
+  assert.equal(pk.length, 518);
+  assert.deepEqual([...pk.subarray(0, 5)], [0x7e, 6, 0x01, 0x02, 0]);
+  assert.equal(pk[5], 11); assert.equal(pk[516], 99); assert.equal(pk[517], 0xe7);
+  assert.ok(isSerialPath('COM3') && isSerialPath('/dev/ttyUSB0') && isSerialPath('/dev/cu.usbserial-EN1'));
+  assert.ok(!isSerialPath('/etc/passwd') && !isSerialPath('../x') && !isSerialPath('255.255.255.255'));
+
+  MockBinding.createPort('/dev/ttyUSB0', { record: true });
+  const errs = [];
+  const usb = new UsbDmxOutput({ SerialPort: SerialPortMock, onError: (m) => errs.push(m) });
+  usb.send('/dev/ttyUSB0', data); // يفتح المنفذ
+  await new Promise((r) => setTimeout(r, 50));
+  usb.send('/dev/ttyUSB0', data);
+  await new Promise((r) => setTimeout(r, 50));
+  const port = usb.ports.get('/dev/ttyUSB0').port;
+  assert.ok(port, 'port not open: ' + errs.join(' / '));
+  assert.deepEqual([...port.port.recording], [...pk]);
+  usb.send('/etc/passwd', data);
+  assert.ok(errs.some((m) => m.includes('/etc/passwd')));
+  usb.close();
+  MockBinding.reset();
+});
+
+await test('USB-DMX patch: one universe per port, extra pixels dropped', () => {
+  const show = createShow();
+  show.matrix = { w: 200, h: 1 };
+  show.patch.segments = [{ id: 'u', protocol: 'usbdmx', ip: 'COM3', channel: 1, x: 0, y: 0, w: 200, h: 1, wiring: 'rows', corner: 'tl', order: 'RGB' }];
+  const p = buildPatch(show);
+  assert.equal(p.universes.length, 1);
+  assert.equal(p.universes[0].data.length, 512);
+  const frame = new Float32Array(200 * 3).fill(1);
+  fillDmx(p, frame); // 200 بكسل × 3 = 600 > 512: الزيادة تتهمل من غير ما تكسر
+  assert.equal(p.universes[0].data[509], 255);
+  assert.equal(p.universes[0].data[510], 0);
 });
 
 console.log(`\n${passed} اختبار ناجح`);

@@ -1,9 +1,34 @@
 // إرسال DMX عبر الشبكة: Art-Net (ArtDmx) و sACN (E1.31)
 import dgram from 'node:dgram';
 import crypto from 'node:crypto';
+import { UsbDmxOutput } from './usbdmx.js';
 
 const ARTNET_PORT = 6454;
 const SACN_PORT = 5568;
+const DDP_PORT = 4048;
+export const DDP_CHUNK = 1440; // بايت لكل حزمة (480 بكسل RGB)
+
+// DDP (Distributed Display Protocol) — مدعوم في WLED على منفذ 4048.
+// الهيدر 10 بايت: flags(ver1 + push في آخر حزمة)، sequence 1-15، نوع البيانات، id، offset BE32، length BE16
+export function ddpPackets(data, seq, bpp = 3) {
+  const out = [];
+  const type = bpp === 4 ? 0x1b : 0x0b; // RGBW أو RGB، 8 بت لكل لون
+  for (let off = 0; off < data.length || off === 0; off += DDP_CHUNK) {
+    const len = Math.min(DDP_CHUNK, data.length - off);
+    const last = off + DDP_CHUNK >= data.length;
+    const p = Buffer.alloc(10 + len);
+    p[0] = 0x40 | (last ? 0x01 : 0);
+    p[1] = seq & 0x0f;
+    p[2] = type;
+    p[3] = 1; // display id
+    p.writeUInt32BE(off, 4);
+    p.writeUInt16BE(len, 8);
+    Buffer.from(data.buffer, data.byteOffset + off, len).copy(p, 10);
+    out.push(p);
+    if (len <= 0) break;
+  }
+  return out;
+}
 
 export function artDmxPacket(universe, seq, data) {
   const len = 512;
@@ -61,14 +86,36 @@ export class Output {
     });
     this.packets = 0;
     this.lastError = null;
+    this.usb = new UsbDmxOutput({ onError: (m) => { this.lastError = m; } });
+  }
+
+  close() {
+    try { this.sock.close(); } catch {}
+    this.usb.close();
   }
 
   send(universes, priority) {
+    if (universes !== this.lastUniverses) { // الباتش اتغير: اقفل منافذ USB اللي مبقتش مستخدمة
+      this.lastUniverses = universes;
+      this.usb.keep(new Set(universes.filter((u) => u.protocol === 'usbdmx').map((u) => u.ip)));
+    }
     for (const u of universes) {
       const key = `${u.protocol}|${u.ip}|${u.universe}`;
       const seq = ((this.seq.get(key) || 0) + 1) & 0xff;
       this.seq.set(key, seq);
       let pkt, host, port;
+      if (u.protocol === 'usbdmx') {
+        this.usb.send(u.ip, u.data);
+        continue;
+      }
+      if (u.protocol === 'ddp') {
+        if (!u.ip) continue; // DDP محتاج IP الكنترولر
+        for (const p of ddpPackets(u.data, (seq % 15) + 1, u.bpp)) {
+          this.sock.send(p, DDP_PORT, u.ip, (err) => { if (err) this.lastError = err.message; });
+          this.packets++;
+        }
+        continue;
+      }
       if (u.protocol === 'sacn') {
         const uni = Math.max(1, Math.min(63999, u.universe));
         pkt = sacnPacket(uni, seq, u.data, this.cid, 'PixelMapper', priority);

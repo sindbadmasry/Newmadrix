@@ -12,6 +12,7 @@ const TESTS = [
   ['universes', 'لون مختلف لكل Universe'],
   ['white', 'أبيض كامل'], ['red', 'أحمر'], ['green', 'أخضر'], ['blue', 'أزرق'],
 ];
+const PROTOCOLS = [['artnet', 'Art-Net'], ['sacn', 'sACN'], ['ddp', 'DDP (WLED)'], ['usbdmx', 'USB-DMX']];
 const GOLDEN = 0.618034;
 const segColor = (i) => {
   const [r, g, b] = hsv(i * GOLDEN, 0.85, 1);
@@ -24,6 +25,7 @@ export function createPatchUI(app) {
     sel: null, draw: null, drag: null,
     nodes: null, searching: false,
     dmxIndex: 0, dmxList: [], cells: null, dmxSelect: null,
+    serial: null, serialAsked: 0,
   };
   const segs = () => app.show.patch.segments;
   const findSeg = (id) => segs().find((s) => s.id === id);
@@ -35,6 +37,11 @@ export function createPatchUI(app) {
   }, 300);
 
   function onMessage(m) {
+    if (m.type === 'serialPorts') {
+      st.serial = m;
+      if (app.ui.tab === 'patch') app.renderAll();
+      return true;
+    }
     if (m.type === 'discovered') {
       st.nodes = m.nodes; st.searching = false;
       if (app.ui.tab === 'patch') app.renderAll();
@@ -193,10 +200,21 @@ export function createPatchUI(app) {
       const csv = free ? csvInput(s) : null;
       return h('tr', { class: s.id === st.sel || s.id === st.draw ? 'current' : '', onclick: (e) => { if (e.target.tagName === 'TD') { st.sel = s.id; app.renderAll(); } } },
         h('td', {}, h('span', { class: 'swatch', style: `background:${segColor(i)}` }), txt(s, 'name', { style: 'width:80px' })),
-        h('td', {}, sel(s, 'protocol', [['artnet', 'Art-Net'], ['sacn', 'sACN']])),
-        h('td', {}, txt(s, 'ip', { style: 'width:130px', placeholder: 'Multicast', dir: 'ltr' })),
-        h('td', {}, num(s, 'universe', { min: 0, max: 32767 })),
-        h('td', {}, num(s, 'channel', { min: 1, max: 512 })),
+        h('td', {}, h('select', { onchange: (e) => {
+          const v = e.target.value;
+          if (v === 'usbdmx' && !/^(COM\d|\/dev\/)/i.test(s.ip || '')) setSeg(s.id, 'ip', '', false);
+          if (v === 'sacn' && s.ip === '255.255.255.255') setSeg(s.id, 'ip', '', false);
+          setSeg(s.id, 'protocol', v, true);
+        } }, opts(PROTOCOLS, s.protocol))),
+        h('td', {}, s.protocol === 'usbdmx'
+          ? txt(s, 'ip', { style: 'width:130px', placeholder: 'COM3', dir: 'ltr', list: 'serial-ports', title: 'منفذ جهاز USB-DMX' })
+          : txt(s, 'ip', { style: 'width:130px', placeholder: s.protocol === 'ddp' ? 'IP الكنترولر' : 'Multicast', dir: 'ltr' })),
+        h('td', {}, s.protocol === 'ddp' || s.protocol === 'usbdmx'
+          ? h('span', { class: 'muted', title: s.protocol === 'ddp' ? 'DDP مش بيستخدم Universes' : 'جهاز USB-DMX بيطلع Universe واحد' }, '—')
+          : num(s, 'universe', { min: 0, max: 32767 })),
+        h('td', {}, s.protocol === 'ddp'
+          ? num(s, 'channel', { min: 1, title: 'رقم أول بكسل على الكنترولر' })
+          : num(s, 'channel', { min: 1, max: 512 })),
         h('td', {}, num(s, 'x', { min: 0 })),
         h('td', {}, num(s, 'y', { min: 0 })),
         free
@@ -213,7 +231,7 @@ export function createPatchUI(app) {
             h('td', {}, sel(s, 'corner', CORNERS)),
           ],
         h('td', {}, sel(s, 'order', ORDERS.map((x) => [x, x]))),
-        h('td', {}, num(s, 'ppu', { min: 1, max: 512 })),
+        h('td', {}, s.protocol === 'ddp' || s.protocol === 'usbdmx' ? h('span', { class: 'muted' }, '—') : num(s, 'ppu', { min: 1, max: 512 })),
         h('td', {}, h('button', { class: 'small del', onclick: () => { if (st.draw === s.id) st.draw = null; app.act({ type: 'removeSegment', id: s.id }); } }, '✕')),
       );
     });
@@ -243,6 +261,16 @@ export function createPatchUI(app) {
           );
         })));
     }
+
+    // منافذ USB-DMX: نسأل المحرك عن المنافذ المتاحة لو فيه جزء USB-DMX
+    const usb = segs().some((s) => s.protocol === 'usbdmx');
+    if (usb && Date.now() - st.serialAsked > 5000) { st.serialAsked = Date.now(); app.send({ type: 'cmd', cmd: 'serialPorts' }); }
+    const serialList = h('datalist', { id: 'serial-ports' }, ((st.serial && st.serial.ports) || []).map((p) => h('option', { value: p.path }, p.name || p.path)));
+    const protoHint = segs().some((s) => s.protocol === 'ddp' || s.protocol === 'usbdmx') && h('p', { class: 'hint' },
+      'DDP: اكتب IP كنترولر WLED، و"القناة" هنا هي رقم أول بكسل (1 = أول بكسل). كل البكسلات بتتبعت لنفس الـ IP من غير Universes. ',
+      'USB-DMX: اختار منفذ الجهاز (زي COM3) لأي جهاز متوافق مع Enttec DMX USB Pro، والحد 512 قناة لكل جهاز. ',
+      st.serial && st.serial.error ? h('strong', {}, st.serial.error) : '',
+      st.serial && !st.serial.error && usb ? (st.serial.ports.length ? `المنافذ المتاحة: ${st.serial.ports.map((p) => p.path).join('، ')}` : 'مفيش منافذ USB متوصلة دلوقتي.') : '');
 
     // شبكة مراقبة DMX
     const grid = h('div', { class: 'dmx-grid', dir: 'ltr' });
@@ -283,7 +311,7 @@ export function createPatchUI(app) {
       h('div', { style: 'overflow-x:auto' }, h('table', {},
         h('thead', {}, h('tr', {}, ['الاسم', 'البروتوكول', 'IP', 'Universe', 'القناة', 'X', 'Y', 'العرض', 'الارتفاع', 'التوصيل', 'البداية', 'ترتيب الألوان', 'بكسل/يونيفرس', ''].map((t) => h('th', {}, t)))),
         h('tbody', {}, rows),
-      )),
+      )), serialList, protoHint,
       h('div', { class: 'grid2', style: 'margin-top:14px' },
         h('fieldset', {}, h('legend', {}, 'البحث عن الكنترولرات (Art-Net)'),
           h('div', { class: 'row' },
@@ -292,7 +320,7 @@ export function createPatchUI(app) {
         ),
         h('fieldset', { style: 'grid-column: span 2' }, h('legend', {}, 'مراقبة DMX'),
           h('div', { class: 'row' }, h('span', {}, 'Universe:'), st.dmxSelect,
-            h('span', { class: 'muted' }, 'القيم اللي بتتبعت للقنوات 1–512 (حتى لو الإرسال متوقف).')),
+            h('span', { class: 'muted' }, 'القيم اللي بتتبعت للقنوات 1–512 (حتى لو الإرسال متوقف). في DDP بيظهر أول 512 بايت.')),
           grid,
         ),
       ),
