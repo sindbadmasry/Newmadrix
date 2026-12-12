@@ -44,6 +44,33 @@ function position(dir, x, y, w, h) {
   }
 }
 
+// ---------- أدوات سرعة: تُحسب مرة وتُستخدم كل إطار ----------
+// جدول ألوان قوس قزح بدل حساب hsv لكل بكسل
+const HUE_N = 2048;
+function makeHueLut(sat) {
+  const l = new Float32Array(HUE_N * 3);
+  for (let i = 0; i < HUE_N; i++) { const c = hsv(i / HUE_N, sat, 1); l[i * 3] = c[0]; l[i * 3 + 1] = c[1]; l[i * 3 + 2] = c[2]; }
+  return l;
+}
+const HUE_FULL = makeHueLut(1);
+function hueLut(st, sat) {
+  if (sat >= 1) return HUE_FULL;
+  if (st.lutSat !== sat) { st.lutSat = sat; st.lut = makeHueLut(Math.max(0, sat)); }
+  return st.lut;
+}
+const hueIndex = (hue) => (Math.floor((hue - Math.floor(hue)) * HUE_N) % HUE_N) * 3;
+
+// موضع كل بكسل حسب الاتجاه (يتغير فقط لو الحجم أو الاتجاه اتغير)
+function posMap(st, dir, w, h) {
+  const key = `${dir}|${w}|${h}`;
+  if (st.posKey !== key) {
+    st.posKey = key;
+    st.pos = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) st.pos[y * w + x] = position(dir, x, y, w, h);
+  }
+  return st.pos;
+}
+
 const DIRS = [
   ['h', 'أفقي'], ['v', 'رأسي'], ['d', 'قطري'], ['r', 'دائري'],
 ];
@@ -87,10 +114,11 @@ export const EFFECTS = {
       { k: 'sat', type: 'range', min: 0, max: 1, step: 0.01, d: 1, label: 'التشبّع' },
       { k: 'dir', type: 'select', options: DIRS, d: 'h', label: 'الاتجاه' },
     ],
-    render(out, { w, h, t, p }) {
-      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-        const [r, g, b] = hsv(position(p.dir, x, y, w, h) * p.scale - t * p.speed, p.sat, 1);
-        set(out, y * w + x, r, g, b);
+    render(out, { w, h, t, p, st }) {
+      const lut = hueLut(st, p.sat), P = posMap(st, p.dir, w, h), off = -t * p.speed, sc = p.scale;
+      for (let i = 0, n = w * h; i < n; i++) {
+        const j = hueIndex(P[i] * sc + off), o = i * 3;
+        out[o] = lut[j]; out[o + 1] = lut[j + 1]; out[o + 2] = lut[j + 2];
       }
     },
   },
@@ -103,14 +131,27 @@ export const EFFECTS = {
       { k: 'hue', type: 'range', min: 0, max: 1, step: 0.01, d: 0, label: 'إزاحة اللون' },
       { k: 'range', type: 'range', min: 0.05, max: 1, step: 0.01, d: 1, label: 'مدى الألوان' },
     ],
-    render(out, { w, h, t, p }) {
-      const m = Math.max(w, h), tt = t * p.speed;
-      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-        const X = (x / m) * p.scale * 6, Y = (y / m) * p.scale * 6;
-        const v = Math.sin(X + tt) + Math.sin((Y + tt) / 2) + Math.sin((X + Y + tt) / 2)
-          + Math.sin(Math.hypot(X - 3, Y - 3) + tt);
-        const [r, g, b] = hsv(p.hue + (v / 8 + 0.5) * p.range, 1, 1);
-        set(out, y * w + x, r, g, b);
+    render(out, { w, h, t, p, st }) {
+      const k = (p.scale * 6) / Math.max(w, h), tt = t * p.speed;
+      const key = `${w}|${h}|${k}`;
+      if (st.key !== key) { // المسافات وجداول الصفوف/الأعمدة تتحسب مرة واحدة
+        st.key = key;
+        st.d = new Float32Array(w * h);
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) st.d[y * w + x] = Math.hypot(x * k - 3, y * k - 3);
+        st.sx = new Float32Array(w); st.sy = new Float32Array(h);
+      }
+      const { d, sx, sy } = st;
+      for (let x = 0; x < w; x++) sx[x] = Math.sin(x * k + tt);
+      for (let y = 0; y < h; y++) sy[y] = Math.sin((y * k + tt) / 2);
+      const hue = p.hue + 0.5 * p.range, rs = p.range / 8;
+      for (let y = 0; y < h; y++) {
+        const Yt = y * k + tt, syv = sy[y];
+        for (let x = 0; x < w; x++) {
+          const i = y * w + x;
+          const v = sx[x] + syv + Math.sin((x * k + Yt) / 2) + Math.sin(d[i] + tt);
+          const j = hueIndex(hue + v * rs), o = i * 3;
+          out[o] = HUE_FULL[j]; out[o + 1] = HUE_FULL[j + 1]; out[o + 2] = HUE_FULL[j + 2];
+        }
       }
     },
   },
@@ -125,12 +166,12 @@ export const EFFECTS = {
       { k: 'sharp', type: 'range', min: 0, max: 1, step: 0.01, d: 0, label: 'الحدّة' },
       { k: 'dir', type: 'select', options: DIRS, d: 'h', label: 'الاتجاه' },
     ],
-    render(out, { w, h, t, p }) {
-      const a = hex(p.c1), b = hex(p.c2);
-      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-        let k = 0.5 + 0.5 * Math.sin(TAU * (position(p.dir, x, y, w, h) * p.count - t * p.speed));
+    render(out, { w, h, t, p, st }) {
+      const a = hex(p.c1), b = hex(p.c2), P = posMap(st, p.dir, w, h), off = t * p.speed;
+      for (let i = 0, n = w * h; i < n; i++) {
+        let k = 0.5 + 0.5 * Math.sin(TAU * (P[i] * p.count - off));
         if (p.sharp > 0) k = lerp(k, k > 0.5 ? 1 : 0, p.sharp);
-        set(out, y * w + x, lerp(a[0], b[0], k), lerp(a[1], b[1], k), lerp(a[2], b[2], k));
+        set(out, i, lerp(a[0], b[0], k), lerp(a[1], b[1], k), lerp(a[2], b[2], k));
       }
     },
   },
@@ -164,22 +205,32 @@ export const EFFECTS = {
       { k: 'width', type: 'range', min: 0.3, max: 10, step: 0.1, d: 2, label: 'السُمك' },
       { k: 'rainbow', type: 'bool', d: false, label: 'ألوان متغيرة' },
     ],
-    render(out, { w, h, t, p }) {
+    render(out, { w, h, t, p, st }) {
       const cx = (w - 1) / 2, cy = (h - 1) / 2, maxR = Math.hypot(cx, cy) + p.width;
-      const base = hex(p.color);
-      out.fill(0);
-      for (let i = 0; i < p.count; i++) {
-        const ph = (t * p.speed + i / p.count) % 1;
-        const R = ph * maxR, fade = 1 - ph;
-        const c = p.rainbow ? hsv(i / p.count + t * 0.1, 1, 1) : base;
-        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-          const k = Math.max(0, 1 - Math.abs(Math.hypot(x - cx, y - cy) - R) / p.width) * fade;
-          if (k <= 0) continue;
-          const j = (y * w + x) * 3;
-          out[j] = Math.min(1, out[j] + c[0] * k);
-          out[j + 1] = Math.min(1, out[j + 1] + c[1] * k);
-          out[j + 2] = Math.min(1, out[j + 2] + c[2] * k);
+      const key = `${w}|${h}`;
+      if (st.key !== key) { // المسافة من المركز لكل بكسل
+        st.key = key;
+        st.d = new Float32Array(w * h);
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) st.d[y * w + x] = Math.hypot(x - cx, y - cy);
+      }
+      const base = hex(p.color), n = Math.max(1, Math.round(p.count)), inv = 1 / p.width;
+      const R = new Float32Array(n), C = new Float32Array(n * 3);
+      for (let q = 0; q < n; q++) {
+        const ph = (t * p.speed + q / n) % 1, fade = 1 - ph;
+        const c = p.rainbow ? hsv(q / n + t * 0.1, 1, 1) : base;
+        R[q] = ph * maxR;
+        C[q * 3] = c[0] * fade; C[q * 3 + 1] = c[1] * fade; C[q * 3 + 2] = c[2] * fade;
+      }
+      const D = st.d;
+      for (let i = 0, m = w * h; i < m; i++) {
+        const d = D[i];
+        let r = 0, g = 0, b = 0;
+        for (let q = 0; q < n; q++) {
+          const k = 1 - Math.abs(d - R[q]) * inv;
+          if (k > 0) { r += C[q * 3] * k; g += C[q * 3 + 1] * k; b += C[q * 3 + 2] * k; }
         }
+        const o = i * 3;
+        out[o] = r < 1 ? r : 1; out[o + 1] = g < 1 ? g : 1; out[o + 2] = b < 1 ? b : 1;
       }
     },
   },
@@ -222,13 +273,13 @@ export const EFFECTS = {
     render(out, { w, h, dt, p, st }) {
       const n = w * h;
       if (!st.v || st.v.length !== n) { st.v = new Float32Array(n); st.c = new Float32Array(n * 3); }
-      const base = hex(p.color);
+      const base = hex(p.color), decay = Math.exp(-p.fade * dt), chance = p.density * dt;
       for (let i = 0; i < n; i++) {
-        st.v[i] *= Math.exp(-p.fade * dt);
-        if (Math.random() < p.density * dt) {
+        st.v[i] *= decay;
+        if (Math.random() < chance) {
           st.v[i] = 1;
-          const c = p.random ? hsv(Math.random(), 1, 1) : base;
-          st.c[i * 3] = c[0]; st.c[i * 3 + 1] = c[1]; st.c[i * 3 + 2] = c[2];
+          if (p.random) { const j = hueIndex(Math.random()); st.c[i * 3] = HUE_FULL[j]; st.c[i * 3 + 1] = HUE_FULL[j + 1]; st.c[i * 3 + 2] = HUE_FULL[j + 2]; }
+          else { st.c[i * 3] = base[0]; st.c[i * 3 + 1] = base[1]; st.c[i * 3 + 2] = base[2]; }
         }
         const v = st.v[i];
         set(out, i, st.c[i * 3] * v, st.c[i * 3 + 1] * v, st.c[i * 3 + 2] * v);

@@ -177,13 +177,23 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
     setTimeout(tick, Math.max(1, interval - (now() - t) * 1000));
   }
 
+  // المعاينة تتصغّر للمصفوفات الكبيرة (حد أقصى ~16 ألف بكسل لكل صورة)
+  // الخرج للأجهزة يفضل بالدقة الكاملة — ده بس اللي بيتعرض في الواجهة
+  const PREVIEW_MAX = 16384;
   function sendPreview(frame) {
-    const { w, h } = show.matrix, n = w * h * 3;
-    const buf = Buffer.alloc(5 + n * 3);
-    buf[0] = 1; buf.writeUInt16LE(w, 1); buf.writeUInt16LE(h, 3);
+    const { w, h } = show.matrix;
+    const step = Math.max(1, Math.ceil(Math.sqrt((w * h) / PREVIEW_MAX)));
+    const pw = Math.ceil(w / step), ph = Math.ceil(h / step), n = pw * ph * 3;
+    const buf = Buffer.allocUnsafe(5 + n * 3);
+    buf[0] = 1; buf.writeUInt16LE(pw, 1); buf.writeUInt16LE(ph, 3);
     [frame, mixer.A, mixer.B].forEach((src, k) => {
-      const off = 5 + k * n;
-      for (let i = 0; i < n; i++) buf[off + i] = Math.round(src[i] * 255);
+      let o = 5 + k * n;
+      for (let y = 0; y < h; y += step) {
+        for (let x = 0; x < w; x += step) {
+          const j = (y * w + x) * 3;
+          buf[o++] = src[j] * 255 + 0.5; buf[o++] = src[j + 1] * 255 + 0.5; buf[o++] = src[j + 2] * 255 + 0.5;
+        }
+      }
     });
     for (const c of wss.clients) if (c.readyState === 1 && c.bufferedAmount < 2e6) c.send(buf);
   }

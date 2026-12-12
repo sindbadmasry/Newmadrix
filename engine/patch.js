@@ -45,16 +45,20 @@ export function buildPatch(show) {
 
 export function fillDmx(patch, frame, gamma = 1) {
   const lut = gammaLut(gamma);
+  const c = new Float32Array(4); // r g b w — مصفوفة واحدة لكل الإطار بدل مصفوفة لكل بكسل
+  const to8 = (v) => lut[v <= 0 ? 0 : v >= 1 ? 255 : Math.round(v * 255)];
   for (const [px, data, slot, order] of patch.map) {
     if (px < 0) continue;
     const j = px * 3;
-    let r = frame[j], g = frame[j + 1], b = frame[j + 2];
-    const rgbw = [r, g, b, 0];
-    if (order.length === 4 || order[0] === 3) {
-      const wv = Math.min(r, g, b); // استخراج الأبيض
-      rgbw[0] -= wv; rgbw[1] -= wv; rgbw[2] -= wv; rgbw[3] = wv;
+    c[0] = frame[j]; c[1] = frame[j + 1]; c[2] = frame[j + 2]; c[3] = 0;
+    const n = order.length;
+    if (n === 4 || order[0] === 3) { // استخراج الأبيض
+      const wv = Math.min(c[0], c[1], c[2]);
+      c[0] -= wv; c[1] -= wv; c[2] -= wv; c[3] = wv;
     }
-    for (let c = 0; c < order.length; c++) data[slot + c] = lut[Math.round(Math.min(1, Math.max(0, rgbw[order[c]])) * 255)];
+    if (n === 3) {
+      data[slot] = to8(c[order[0]]); data[slot + 1] = to8(c[order[1]]); data[slot + 2] = to8(c[order[2]]);
+    } else for (let k = 0; k < n; k++) data[slot + k] = to8(c[order[k]]);
   }
 }
 

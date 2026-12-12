@@ -116,7 +116,8 @@ function draw(cv, rgb, w, hh, main) {
     for (let y = 0; y <= hh; y++) { ctx.moveTo(0, y * cell); ctx.lineTo(w * cell, y * cell); }
     ctx.stroke();
   }
-  if (main && ui.tab === 'patch' && show) patchUI.overlay(ctx, cell);
+  // المعاينة ممكن تكون متصغّرة: نحسب حجم خانة المصفوفة الحقيقية للرسم فوقها
+  if (main && ui.tab === 'patch' && show) patchUI.overlay(ctx, (w * cell) / show.matrix.w);
 }
 
 // ---------- الشريط العلوي ----------
