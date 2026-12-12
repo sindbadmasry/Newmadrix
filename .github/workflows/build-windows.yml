@@ -4,10 +4,17 @@ on:
   push:
     branches: ['**']
     tags: ['v*']
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
   contents: write
+
+# إصدار من موقع GitHub بيشغّل البناء مرتين (الإصدار + الـ Tag): نخلي تشغيل واحد بس يكمل
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -49,5 +56,12 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        # latest.yml و blockmap ضروريين للتحديث التلقائي في النسخة المثبّتة
-        run: gh release create "$GITHUB_REF_NAME" dist/*.exe dist/latest.yml dist/*.blockmap --title "PixelMapper $GITHUB_REF_NAME" --generate-notes
+        # latest.yml و blockmap ضروريين للتحديث التلقائي في النسخة المثبّتة.
+        # لو الإصدار اتعمل من موقع GitHub، الملفات بتتضاف له؛ لو لأ، بيتعمل هنا.
+        run: |
+          files=(dist/*.exe dist/latest.yml dist/*.blockmap)
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" --title "PixelMapper $GITHUB_REF_NAME" --generate-notes
+          fi
