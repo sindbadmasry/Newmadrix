@@ -1,0 +1,170 @@
+// PixelMapper — محرّك إضاءة LED بنظام Pixel Mapping
+// يشغّل المؤثرات ويرسلها Art-Net / sACN، ويقدّم واجهة تحكم عبر المتصفح
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { WebSocketServer } from 'ws';
+import { createShow, normalizeShow, applyAction } from './public/shared/state.js';
+import { Mixer } from './engine/mixer.js';
+import { buildPatch, fillDmx } from './engine/patch.js';
+import { Output } from './engine/output.js';
+
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC = path.join(ROOT, 'public');
+const SHOW_FILE = process.env.SHOW_FILE || path.join(ROOT, 'data', 'show.json');
+const PORT = Number(process.env.PORT) || 8080;
+
+// ---------- تحميل / حفظ العرض ----------
+let show;
+try { show = normalizeShow(JSON.parse(fs.readFileSync(SHOW_FILE, 'utf8'))); }
+catch { show = createShow(); }
+
+let saveTimer = null;
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    fs.mkdirSync(path.dirname(SHOW_FILE), { recursive: true });
+    fs.writeFile(SHOW_FILE, JSON.stringify(show), () => {});
+  }, 800);
+}
+
+// ---------- المحرّك ----------
+const mixer = new Mixer();
+const output = new Output();
+let patch = buildPatch(show);
+let audio = { level: 0, bass: 0, mid: 0, treble: 0, bands: [] };
+let fade = null; // { from, to, start, dur }
+const cue = { active: false, index: -1, nextAt: 0 };
+const stats = { fps: 0, frames: 0, lastStat: Date.now() };
+const t0 = performance.now();
+
+function now() { return (performance.now() - t0) / 1000; }
+
+function startFade(to, dur) {
+  if (dur <= 0) { show.crossfader = to; fade = null; return; }
+  fade = { from: show.crossfader, to, start: now(), dur };
+}
+
+function engineAction(a) {
+  show = applyAction(show, a);
+  broadcast({ type: 'action', action: a });
+  scheduleSave();
+}
+
+function cueStart(index) {
+  if (!show.cues.length) { cue.active = false; return; }
+  index = ((index % show.cues.length) + show.cues.length) % show.cues.length;
+  const c = show.cues[index];
+  const target = show.crossfader < 0.5 ? 'B' : 'A';
+  if (show.storage[c.place]) engineAction({ type: 'loadPlace', deck: target, place: c.place });
+  startFade(target === 'B' ? 1 : 0, Number(c.fade) || 0);
+  cue.index = index;
+  cue.nextAt = now() + (Number(c.fade) || 0) + Math.max(0.1, Number(c.hold) || 0);
+}
+
+let last = now();
+let lastPreview = 0;
+function tick() {
+  const t = now(), dt = Math.min(0.1, t - last);
+  last = t;
+
+  if (fade) {
+    const k = Math.min(1, (t - fade.start) / fade.dur);
+    show.crossfader = fade.from + (fade.to - fade.from) * k;
+    if (k >= 1) fade = null;
+  }
+  if (cue.active && t >= cue.nextAt) cueStart(cue.index + 1);
+
+  const frame = mixer.render(show, t, dt, audio);
+
+  if (show.output.enabled) {
+    fillDmx(patch, frame, Number(show.output.gamma) || 1);
+    output.send(patch.universes, Number(show.output.sacnPriority) || 100);
+  }
+
+  if (t - lastPreview >= 1 / 30 && wss.clients.size) {
+    lastPreview = t;
+    sendPreview(frame);
+  }
+
+  stats.frames++;
+  const ms = Date.now();
+  if (ms - stats.lastStat >= 250) {
+    stats.fps = Math.round((stats.frames * 1000) / (ms - stats.lastStat));
+    stats.frames = 0; stats.lastStat = ms;
+    broadcast({
+      type: 'live', crossfader: show.crossfader, fps: stats.fps,
+      cue: { active: cue.active, index: cue.index },
+      out: { packets: output.packets, error: output.lastError, universes: patch.universes.length, channels: patch.channels, pixels: patch.pixels },
+    });
+  }
+
+  const interval = 1000 / Math.max(1, Math.min(120, show.fps || 40));
+  setTimeout(tick, Math.max(1, interval - (now() - t) * 1000));
+}
+
+function sendPreview(frame) {
+  const { w, h } = show.matrix, n = w * h * 3;
+  const buf = Buffer.alloc(5 + n * 3);
+  buf[0] = 1; buf.writeUInt16LE(w, 1); buf.writeUInt16LE(h, 3);
+  [frame, mixer.A, mixer.B].forEach((src, k) => {
+    const off = 5 + k * n;
+    for (let i = 0; i < n; i++) buf[off + i] = Math.round(src[i] * 255);
+  });
+  for (const c of wss.clients) if (c.readyState === 1 && c.bufferedAmount < 2e6) c.send(buf);
+}
+
+// ---------- الخادم ----------
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml' };
+
+const server = http.createServer((req, res) => {
+  const url = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  if (url === '/api/show') {
+    res.writeHead(200, { 'content-type': 'application/json', 'content-disposition': 'attachment; filename="show.json"' });
+    return res.end(JSON.stringify(show, null, 1));
+  }
+  const file = path.normalize(path.join(PUBLIC, url === '/' ? 'index.html' : url));
+  if (!file.startsWith(PUBLIC)) { res.writeHead(403); return res.end(); }
+  fs.readFile(file, (err, data) => {
+    if (err) { res.writeHead(404); return res.end('not found'); }
+    res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache' });
+    res.end(data);
+  });
+});
+
+const wss = new WebSocketServer({ server, maxPayload: 32 * 1024 * 1024 });
+
+function broadcast(msg, except) {
+  const s = JSON.stringify(msg);
+  for (const c of wss.clients) if (c !== except && c.readyState === 1) c.send(s);
+}
+
+wss.on('connection', (ws) => {
+  ws.send(JSON.stringify({ type: 'state', show }));
+  ws.on('message', (raw) => {
+    let m;
+    try { m = JSON.parse(raw); } catch { return; }
+    if (m.type === 'action') {
+      const a = m.action;
+      show = applyAction(show, a);
+      if (['setMatrix', 'addSegment', 'setSegment', 'removeSegment', 'autoPatch', 'replaceShow'].includes(a.type)) patch = buildPatch(show);
+      if (a.type === 'setGlobal' && a.key === 'crossfader') fade = null;
+      if (a.type === 'replaceShow') broadcast({ type: 'state', show });
+      else broadcast({ type: 'action', action: a }, ws); // المرسِل طبّقه محليًا بالفعل
+      scheduleSave();
+    } else if (m.type === 'audio') {
+      audio = m.audio;
+    } else if (m.type === 'cmd') {
+      if (m.cmd === 'autoFade') startFade(show.crossfader < 0.5 ? 1 : 0, Number(m.dur) || 0);
+      if (m.cmd === 'cueGo') { cue.active = true; cueStart(cue.index < 0 ? 0 : cue.index + 1); }
+      if (m.cmd === 'cuePlayFrom') { cue.active = true; cueStart(m.index | 0); }
+      if (m.cmd === 'cueStop') { cue.active = false; }
+    }
+  });
+});
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`PixelMapper يعمل: افتح http://localhost:${PORT}`);
+  tick();
+});

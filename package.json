@@ -1,0 +1,17 @@
+{
+  "name": "pixelmapper",
+  "version": "0.1.0",
+  "description": "LED pixel-mapping lighting controller with Art-Net and sACN output",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/run.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

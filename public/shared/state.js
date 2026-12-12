@@ -1,0 +1,152 @@
+// حالة العرض + الإجراءات — نفس الكود يعمل في المحرّك وفي الواجهة
+import { EFFECTS, defaultParams } from './effects.js';
+
+export const PLACES = 48;
+
+export function uid() {
+  return Math.random().toString(36).slice(2, 10);
+}
+
+export function newLayer(effect = 'rainbow') {
+  return { id: uid(), effect, params: defaultParams(effect), opacity: 1, blend: 'normal', on: true };
+}
+
+export function newSegment(over = {}) {
+  return {
+    id: uid(), name: 'خرج 1', protocol: 'artnet', ip: '255.255.255.255',
+    universe: 0, channel: 1, x: 0, y: 0, w: 32, h: 16,
+    wiring: 'rows-serp', corner: 'tl', order: 'RGB', ppu: 170, ...over,
+  };
+}
+
+export function createShow() {
+  return {
+    version: 1,
+    matrix: { w: 32, h: 16 },
+    fps: 40,
+    master: 1, blackout: false, freeze: false,
+    crossfader: 0,
+    decks: {
+      A: { layers: [newLayer('rainbow')] },
+      B: { layers: [newLayer('plasma')] },
+    },
+    storage: Array(PLACES).fill(null),
+    cues: [],
+    patch: { segments: [newSegment()] },
+    output: { enabled: false, gamma: 1, sacnPriority: 100 },
+  };
+}
+
+// يكمل أي حقول ناقصة في ملف عرض قديم أو مستورد
+export function normalizeShow(s) {
+  const d = createShow();
+  const out = { ...d, ...s };
+  out.matrix = { ...d.matrix, ...(s.matrix || {}) };
+  out.decks = { A: s.decks?.A || d.decks.A, B: s.decks?.B || d.decks.B };
+  out.storage = Array.from({ length: PLACES }, (_, i) => (s.storage || [])[i] || null);
+  out.patch = { segments: s.patch?.segments || d.patch.segments };
+  out.output = { ...d.output, ...(s.output || {}) };
+  out.cues = s.cues || [];
+  return out;
+}
+
+const clone = (o) => JSON.parse(JSON.stringify(o));
+const findLayer = (s, deck, id) => s.decks[deck]?.layers.find((l) => l.id === id);
+
+// إجراءات تغيّر القيم فقط (لا تحتاج إعادة بناء الواجهة عند المرسِل)
+export const VALUE_ACTIONS = new Set(['setGlobal', 'setParam', 'setLayer', 'setSegment', 'setOutput', 'setCue']);
+
+export function applyAction(s, a) {
+  switch (a.type) {
+    case 'replaceShow':
+      return normalizeShow(a.show);
+    case 'setMatrix':
+      s.matrix.w = Math.max(1, Math.min(1024, a.w | 0));
+      s.matrix.h = Math.max(1, Math.min(1024, a.h | 0));
+      break;
+    case 'setGlobal':
+      if (['master', 'blackout', 'freeze', 'fps', 'crossfader'].includes(a.key)) s[a.key] = a.value;
+      break;
+    case 'addLayer': {
+      const l = newLayer(a.effect);
+      l.id = a.id || l.id;
+      s.decks[a.deck].layers.push(l);
+      break;
+    }
+    case 'removeLayer':
+      s.decks[a.deck].layers = s.decks[a.deck].layers.filter((l) => l.id !== a.id);
+      break;
+    case 'moveLayer': {
+      const L = s.decks[a.deck].layers, i = L.findIndex((l) => l.id === a.id), j = i + a.dir;
+      if (i >= 0 && j >= 0 && j < L.length) [L[i], L[j]] = [L[j], L[i]];
+      break;
+    }
+    case 'setLayer': {
+      const l = findLayer(s, a.deck, a.id);
+      if (!l) break;
+      if (a.key === 'effect' && EFFECTS[a.value]) { l.effect = a.value; l.params = defaultParams(a.value); }
+      else if (['opacity', 'blend', 'on'].includes(a.key)) l[a.key] = a.value;
+      break;
+    }
+    case 'setParam': {
+      const l = findLayer(s, a.deck, a.id);
+      if (l) l.params[a.key] = a.value;
+      break;
+    }
+    case 'copyDeck':
+      s.decks[a.to] = clone(s.decks[a.from]);
+      s.decks[a.to].layers.forEach((l) => (l.id = uid()));
+      break;
+    case 'savePlace':
+      s.storage[a.place] = { name: a.name || `مشهد ${a.place + 1}`, layers: clone(s.decks[a.deck].layers) };
+      break;
+    case 'loadPlace': {
+      const pl = s.storage[a.place];
+      if (pl) s.decks[a.deck] = { layers: clone(pl.layers) };
+      break;
+    }
+    case 'clearPlace':
+      s.storage[a.place] = null;
+      break;
+    case 'renamePlace':
+      if (s.storage[a.place]) s.storage[a.place].name = a.name;
+      break;
+    case 'addSegment':
+      s.patch.segments.push({ ...newSegment(), ...a.seg });
+      break;
+    case 'setSegment': {
+      const g = s.patch.segments.find((x) => x.id === a.id);
+      if (g) g[a.key] = a.value;
+      break;
+    }
+    case 'removeSegment':
+      s.patch.segments = s.patch.segments.filter((x) => x.id !== a.id);
+      break;
+    case 'autoPatch':
+      s.patch.segments = [newSegment({
+        id: a.id, w: s.matrix.w, h: s.matrix.h, protocol: a.protocol || 'artnet',
+        ip: a.protocol === 'sacn' ? '' : '255.255.255.255', universe: a.protocol === 'sacn' ? 1 : 0,
+      })];
+      break;
+    case 'setOutput':
+      s.output[a.key] = a.value;
+      break;
+    case 'addCue':
+      s.cues.push({ place: a.place ?? 0, fade: 2, hold: 5 });
+      break;
+    case 'setCue':
+      if (s.cues[a.index]) s.cues[a.index][a.key] = a.value;
+      break;
+    case 'removeCue':
+      s.cues.splice(a.index, 1);
+      break;
+    case 'moveCue': {
+      const i = a.index, j = i + a.dir;
+      if (j >= 0 && j < s.cues.length) [s.cues[i], s.cues[j]] = [s.cues[j], s.cues[i]];
+      break;
+    }
+    default:
+      return s;
+  }
+  return s;
+}

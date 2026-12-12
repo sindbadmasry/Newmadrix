@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PixelMapper — تحكم إضاءة LED</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"></span>
+      <strong>PixelMapper</strong>
+      <span id="conn" class="pill off">غير متصل</span>
+    </div>
+    <div class="stats" id="stats">—</div>
+    <div class="top-actions">
+      <button id="btnOutput" class="toggle" title="تشغيل/إيقاف الإرسال للشبكة">الإرسال: متوقف</button>
+      <button id="btnMic" class="toggle" title="تحليل الصوت من الميكروفون">🎤 الصوت</button>
+      <button id="btnFreeze" class="toggle">تجميد</button>
+      <button id="btnBlackout" class="toggle danger">إطفاء كامل</button>
+      <label class="master">الماستر <input id="master" type="range" min="0" max="1" step="0.01"></label>
+      <span class="meter"><span id="audioMeter"></span></span>
+    </div>
+  </header>
+
+  <main>
+    <section class="stage">
+      <div class="deck" data-deck="A">
+        <div class="deck-head">
+          <h2>Deck A</h2>
+          <button class="small" data-edit="A">تعديل</button>
+        </div>
+        <canvas id="cvA"></canvas>
+        <div class="deck-foot">
+          <button class="small" data-copy="A">نسخ إلى B</button>
+        </div>
+      </div>
+
+      <div class="main-out">
+        <div class="deck-head"><h2>الخرج الرئيسي</h2><span id="matrixInfo" class="muted"></span></div>
+        <canvas id="cvOut"></canvas>
+        <div class="xfade">
+          <span>A</span>
+          <input id="crossfader" type="range" min="0" max="1" step="0.001">
+          <span>B</span>
+        </div>
+        <div class="xfade-actions">
+          <label>زمن الانتقال <input id="fadeTime" type="number" min="0" max="60" step="0.1" value="2"> ث</label>
+          <button id="btnAutoFade">انتقال تلقائي ⇄</button>
+          <button id="btnCut">قطع فوري</button>
+        </div>
+      </div>
+
+      <div class="deck" data-deck="B">
+        <div class="deck-head">
+          <h2>Deck B</h2>
+          <button class="small" data-edit="B">تعديل</button>
+        </div>
+        <canvas id="cvB"></canvas>
+        <div class="deck-foot">
+          <button class="small" data-copy="B">نسخ إلى A</button>
+        </div>
+      </div>
+    </section>
+
+    <nav class="tabs" id="tabs">
+      <button data-tab="layers" class="active">الطبقات والمؤثرات</button>
+      <button data-tab="storage">بنك المشاهد</button>
+      <button data-tab="cues">قائمة التشغيل</button>
+      <button data-tab="patch">الباتش</button>
+      <button data-tab="settings">الإعدادات</button>
+    </nav>
+
+    <section id="panel" class="panel"></section>
+  </main>
+
+  <input type="file" id="fileImport" accept=".json,application/json" hidden>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

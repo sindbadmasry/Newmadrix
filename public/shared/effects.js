@@ -1,0 +1,382 @@
+// مكتبة المؤثرات — مشتركة بين المحرّك (Node) وواجهة التحكم (المتصفح)
+// كل مؤثر: name, params[], render(out, ctx)
+// out: Float32Array(w*h*3) بقيم 0..1
+// ctx: { w, h, t, dt, p (القيم), audio, st (حالة خاصة بالطبقة) }
+
+const TAU = Math.PI * 2;
+
+export function hsv(h, s, v) {
+  h = ((h % 1) + 1) % 1;
+  const i = Math.floor(h * 6), f = h * 6 - i;
+  const p = v * (1 - s), q = v * (1 - f * s), t = v * (1 - (1 - f) * s);
+  switch (i % 6) {
+    case 0: return [v, t, p];
+    case 1: return [q, v, p];
+    case 2: return [p, v, t];
+    case 3: return [p, q, v];
+    case 4: return [t, p, v];
+    default: return [v, p, q];
+  }
+}
+
+export function hex(c) {
+  const n = parseInt(String(c || '#000000').slice(1), 16) || 0;
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
+
+const lerp = (a, b, k) => a + (b - a) * k;
+const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+
+function set(out, i, r, g, b) {
+  out[i * 3] = r; out[i * 3 + 1] = g; out[i * 3 + 2] = b;
+}
+
+// موضع نسبي 0..1 حسب الاتجاه
+function position(dir, x, y, w, h) {
+  switch (dir) {
+    case 'v': return y / Math.max(1, h);
+    case 'd': return (x + y) / Math.max(1, w + h);
+    case 'r': {
+      const cx = (w - 1) / 2, cy = (h - 1) / 2;
+      return Math.hypot(x - cx, y - cy) / Math.max(1, Math.hypot(cx, cy));
+    }
+    default: return x / Math.max(1, w);
+  }
+}
+
+const DIRS = [
+  ['h', 'أفقي'], ['v', 'رأسي'], ['d', 'قطري'], ['r', 'دائري'],
+];
+
+// فك ترميز base64 في المتصفح وفي Node
+function b64(str) {
+  if (typeof Buffer !== 'undefined') return new Uint8Array(Buffer.from(str, 'base64'));
+  const bin = atob(str); const a = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
+  return a;
+}
+function decoded(st, key, obj) {
+  if (!obj || !obj.data) return null;
+  if (st[key + 'Src'] !== obj.data) { st[key + 'Src'] = obj.data; st[key] = b64(obj.data); }
+  return st[key];
+}
+
+export const EFFECTS = {
+  solid: {
+    name: 'لون ثابت',
+    params: [{ k: 'color', type: 'color', d: '#ff0040', label: 'اللون' }],
+    render(out, { w, h, p }) {
+      const [r, g, b] = hex(p.color);
+      for (let i = 0; i < w * h; i++) set(out, i, r, g, b);
+    },
+  },
+
+  rainbow: {
+    name: 'قوس قزح',
+    params: [
+      { k: 'speed', type: 'range', min: -2, max: 2, step: 0.01, d: 0.3, label: 'السرعة' },
+      { k: 'scale', type: 'range', min: 0.1, max: 5, step: 0.1, d: 1, label: 'التكرار' },
+      { k: 'sat', type: 'range', min: 0, max: 1, step: 0.01, d: 1, label: 'التشبّع' },
+      { k: 'dir', type: 'select', options: DIRS, d: 'h', label: 'الاتجاه' },
+    ],
+    render(out, { w, h, t, p }) {
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const [r, g, b] = hsv(position(p.dir, x, y, w, h) * p.scale - t * p.speed, p.sat, 1);
+        set(out, y * w + x, r, g, b);
+      }
+    },
+  },
+
+  plasma: {
+    name: 'بلازما',
+    params: [
+      { k: 'speed', type: 'range', min: 0, max: 5, step: 0.01, d: 1, label: 'السرعة' },
+      { k: 'scale', type: 'range', min: 0.2, max: 5, step: 0.1, d: 1.5, label: 'الحجم' },
+      { k: 'hue', type: 'range', min: 0, max: 1, step: 0.01, d: 0, label: 'إزاحة اللون' },
+      { k: 'range', type: 'range', min: 0.05, max: 1, step: 0.01, d: 1, label: 'مدى الألوان' },
+    ],
+    render(out, { w, h, t, p }) {
+      const m = Math.max(w, h), tt = t * p.speed;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const X = (x / m) * p.scale * 6, Y = (y / m) * p.scale * 6;
+        const v = Math.sin(X + tt) + Math.sin((Y + tt) / 2) + Math.sin((X + Y + tt) / 2)
+          + Math.sin(Math.hypot(X - 3, Y - 3) + tt);
+        const [r, g, b] = hsv(p.hue + (v / 8 + 0.5) * p.range, 1, 1);
+        set(out, y * w + x, r, g, b);
+      }
+    },
+  },
+
+  wave: {
+    name: 'موجة لونين',
+    params: [
+      { k: 'c1', type: 'color', d: '#0040ff', label: 'اللون 1' },
+      { k: 'c2', type: 'color', d: '#ff00c8', label: 'اللون 2' },
+      { k: 'speed', type: 'range', min: -3, max: 3, step: 0.01, d: 0.5, label: 'السرعة' },
+      { k: 'count', type: 'range', min: 0.2, max: 8, step: 0.1, d: 1.5, label: 'عدد الموجات' },
+      { k: 'sharp', type: 'range', min: 0, max: 1, step: 0.01, d: 0, label: 'الحدّة' },
+      { k: 'dir', type: 'select', options: DIRS, d: 'h', label: 'الاتجاه' },
+    ],
+    render(out, { w, h, t, p }) {
+      const a = hex(p.c1), b = hex(p.c2);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        let k = 0.5 + 0.5 * Math.sin(TAU * (position(p.dir, x, y, w, h) * p.count - t * p.speed));
+        if (p.sharp > 0) k = lerp(k, k > 0.5 ? 1 : 0, p.sharp);
+        set(out, y * w + x, lerp(a[0], b[0], k), lerp(a[1], b[1], k), lerp(a[2], b[2], k));
+      }
+    },
+  },
+
+  gradient: {
+    name: 'تدرّج دوّار',
+    params: [
+      { k: 'c1', type: 'color', d: '#ff6a00', label: 'اللون 1' },
+      { k: 'c2', type: 'color', d: '#00d4ff', label: 'اللون 2' },
+      { k: 'angle', type: 'range', min: 0, max: 360, step: 1, d: 0, label: 'الزاوية' },
+      { k: 'speed', type: 'range', min: -2, max: 2, step: 0.01, d: 0.2, label: 'سرعة الدوران' },
+    ],
+    render(out, { w, h, t, p }) {
+      const A = hex(p.c1), B = hex(p.c2);
+      const a = (p.angle * Math.PI) / 180 + t * p.speed * TAU;
+      const ca = Math.cos(a), sa = Math.sin(a), cx = (w - 1) / 2, cy = (h - 1) / 2;
+      const m = Math.max(1, Math.hypot(w, h) / 2);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const k = clamp01(((x - cx) * ca + (y - cy) * sa) / m / 2 + 0.5);
+        set(out, y * w + x, lerp(A[0], B[0], k), lerp(A[1], B[1], k), lerp(A[2], B[2], k));
+      }
+    },
+  },
+
+  pulses: {
+    name: 'حلقات نابضة',
+    params: [
+      { k: 'color', type: 'color', d: '#00ffa0', label: 'اللون' },
+      { k: 'speed', type: 'range', min: 0, max: 3, step: 0.01, d: 0.5, label: 'السرعة' },
+      { k: 'count', type: 'range', min: 1, max: 8, step: 1, d: 3, label: 'العدد' },
+      { k: 'width', type: 'range', min: 0.3, max: 10, step: 0.1, d: 2, label: 'السُمك' },
+      { k: 'rainbow', type: 'bool', d: false, label: 'ألوان متغيرة' },
+    ],
+    render(out, { w, h, t, p }) {
+      const cx = (w - 1) / 2, cy = (h - 1) / 2, maxR = Math.hypot(cx, cy) + p.width;
+      const base = hex(p.color);
+      out.fill(0);
+      for (let i = 0; i < p.count; i++) {
+        const ph = (t * p.speed + i / p.count) % 1;
+        const R = ph * maxR, fade = 1 - ph;
+        const c = p.rainbow ? hsv(i / p.count + t * 0.1, 1, 1) : base;
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+          const k = Math.max(0, 1 - Math.abs(Math.hypot(x - cx, y - cy) - R) / p.width) * fade;
+          if (k <= 0) continue;
+          const j = (y * w + x) * 3;
+          out[j] = Math.min(1, out[j] + c[0] * k);
+          out[j + 1] = Math.min(1, out[j + 1] + c[1] * k);
+          out[j + 2] = Math.min(1, out[j + 2] + c[2] * k);
+        }
+      }
+    },
+  },
+
+  fire: {
+    name: 'نار',
+    params: [
+      { k: 'cooling', type: 'range', min: 0.2, max: 3, step: 0.05, d: 1, label: 'التبريد' },
+      { k: 'sparks', type: 'range', min: 0, max: 1, step: 0.01, d: 0.6, label: 'الشرر' },
+      { k: 'palette', type: 'select', options: [['fire', 'نار'], ['blue', 'أزرق'], ['green', 'أخضر'], ['purple', 'بنفسجي']], d: 'fire', label: 'الألوان' },
+    ],
+    render(out, { w, h, dt, p, st }) {
+      if (!st.heat || st.heat.length !== w * h) st.heat = new Float32Array(w * h);
+      const H = st.heat, cool = p.cooling * dt * 60 * (2.5 / Math.max(4, h));
+      for (let i = 0; i < w * h; i++) H[i] = Math.max(0, H[i] - Math.random() * cool * 0.12);
+      for (let y = 0; y < h - 1; y++) for (let x = 0; x < w; x++) {
+        const below = (y + 1) * w, b2 = Math.min(h - 1, y + 2) * w;
+        H[y * w + x] = (H[below + x] + H[below + Math.max(0, x - 1)] + H[below + Math.min(w - 1, x + 1)] + H[b2 + x]) / 4.02;
+      }
+      for (let x = 0; x < w; x++) if (Math.random() < p.sparks) H[(h - 1) * w + x] = Math.min(1, H[(h - 1) * w + x] + Math.random() * 0.9);
+      for (let i = 0; i < w * h; i++) {
+        const k = Math.min(1, H[i] * 1.6);
+        let r = clamp01(k * 3), g = clamp01(k * 3 - 1), b = clamp01(k * 3 - 2);
+        if (p.palette === 'blue') [r, g, b] = [b, g, r];
+        else if (p.palette === 'green') [r, g, b] = [g * 0.6, r, b];
+        else if (p.palette === 'purple') [r, g, b] = [r, b, r * 0.9];
+        set(out, i, r, g, b);
+      }
+    },
+  },
+
+  twinkle: {
+    name: 'نجوم متلألئة',
+    params: [
+      { k: 'color', type: 'color', d: '#ffffff', label: 'اللون' },
+      { k: 'density', type: 'range', min: 0, max: 3, step: 0.01, d: 0.5, label: 'الكثافة' },
+      { k: 'fade', type: 'range', min: 0.2, max: 10, step: 0.1, d: 2, label: 'سرعة الانطفاء' },
+      { k: 'random', type: 'bool', d: false, label: 'ألوان عشوائية' },
+    ],
+    render(out, { w, h, dt, p, st }) {
+      const n = w * h;
+      if (!st.v || st.v.length !== n) { st.v = new Float32Array(n); st.c = new Float32Array(n * 3); }
+      const base = hex(p.color);
+      for (let i = 0; i < n; i++) {
+        st.v[i] *= Math.exp(-p.fade * dt);
+        if (Math.random() < p.density * dt) {
+          st.v[i] = 1;
+          const c = p.random ? hsv(Math.random(), 1, 1) : base;
+          st.c[i * 3] = c[0]; st.c[i * 3 + 1] = c[1]; st.c[i * 3 + 2] = c[2];
+        }
+        const v = st.v[i];
+        set(out, i, st.c[i * 3] * v, st.c[i * 3 + 1] * v, st.c[i * 3 + 2] * v);
+      }
+    },
+  },
+
+  rain: {
+    name: 'مطر رقمي',
+    params: [
+      { k: 'color', type: 'color', d: '#00ff40', label: 'اللون' },
+      { k: 'speed', type: 'range', min: 1, max: 60, step: 1, d: 15, label: 'السرعة' },
+      { k: 'trail', type: 'range', min: 0.5, max: 10, step: 0.1, d: 3, label: 'طول الذيل' },
+      { k: 'dir', type: 'select', options: [['down', 'لأسفل'], ['up', 'لأعلى']], d: 'down', label: 'الاتجاه' },
+    ],
+    render(out, { w, h, dt, p, st }) {
+      if (!st.trail || st.trail.length !== w * h) {
+        st.trail = new Float32Array(w * h);
+        st.drops = Array.from({ length: w }, () => ({ y: -Math.random() * h, s: 0.5 + Math.random() }));
+      }
+      const T = st.trail, c = hex(p.color);
+      for (let i = 0; i < T.length; i++) T[i] *= Math.exp(-dt * (10 / p.trail));
+      for (let x = 0; x < w; x++) {
+        const d = st.drops[x];
+        d.y += p.speed * d.s * dt;
+        if (d.y > h + 2) { d.y = -Math.random() * h; d.s = 0.5 + Math.random(); }
+        const yy = Math.floor(d.y);
+        if (yy >= 0 && yy < h) T[(p.dir === 'up' ? h - 1 - yy : yy) * w + x] = 1;
+      }
+      for (let i = 0; i < w * h; i++) {
+        const v = T[i], white = v > 0.95 ? 0.6 : 0;
+        set(out, i, Math.min(1, c[0] * v + white), Math.min(1, c[1] * v + white), Math.min(1, c[2] * v + white));
+      }
+    },
+  },
+
+  strobe: {
+    name: 'ستروب',
+    params: [
+      { k: 'color', type: 'color', d: '#ffffff', label: 'اللون' },
+      { k: 'rate', type: 'range', min: 0.5, max: 25, step: 0.1, d: 8, label: 'التردد (Hz)' },
+      { k: 'duty', type: 'range', min: 0.02, max: 0.9, step: 0.01, d: 0.15, label: 'مدة الوميض' },
+    ],
+    render(out, { w, h, t, p }) {
+      const on = (t * p.rate) % 1 < p.duty;
+      const [r, g, b] = on ? hex(p.color) : [0, 0, 0];
+      for (let i = 0; i < w * h; i++) set(out, i, r, g, b);
+    },
+  },
+
+  text: {
+    name: 'نص متحرك',
+    params: [
+      { k: 'text', type: 'text', d: 'مرحبا LED', label: 'النص' },
+      { k: 'color', type: 'color', d: '#ffd000', label: 'اللون' },
+      { k: 'speed', type: 'range', min: -60, max: 60, step: 1, d: -15, label: 'السرعة (بكسل/ث)' },
+      { k: 'rainbow', type: 'bool', d: false, label: 'ألوان قوس قزح' },
+      { k: 'bitmap', type: 'hidden', d: null },
+    ],
+    render(out, { w, h, t, p, st }) {
+      out.fill(0);
+      const bm = p.bitmap, data = decoded(st, 'bm', bm);
+      if (!data) return;
+      const k = bm.h / h, tw = bm.w / k; // عرض النص بوحدات البكسل
+      const span = tw + w;
+      const off = p.speed === 0 ? (w - tw) / 2 : ((((-t * p.speed) % span) + span) % span) - tw;
+      const c = hex(p.color);
+      for (let y = 0; y < h; y++) {
+        const sy = Math.min(bm.h - 1, Math.floor(y * k));
+        for (let x = 0; x < w; x++) {
+          const tx = x - off;
+          if (tx < 0 || tx >= tw) continue;
+          const a = data[sy * bm.w + Math.min(bm.w - 1, Math.floor(tx * k))] / 255;
+          if (!a) continue;
+          const cc = p.rainbow ? hsv(x / w + t * 0.2, 1, 1) : c;
+          set(out, y * w + x, cc[0] * a, cc[1] * a, cc[2] * a);
+        }
+      }
+    },
+  },
+
+  image: {
+    name: 'صورة',
+    params: [
+      { k: 'image', type: 'image', d: null, label: 'الصورة' },
+      { k: 'scrollX', type: 'range', min: -40, max: 40, step: 1, d: 0, label: 'تحريك أفقي' },
+      { k: 'scrollY', type: 'range', min: -40, max: 40, step: 1, d: 0, label: 'تحريك رأسي' },
+    ],
+    render(out, { w, h, t, p, st }) {
+      out.fill(0);
+      const im = p.image, data = decoded(st, 'img', im);
+      if (!data) return;
+      const ox = t * p.scrollX, oy = t * p.scrollY;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        let u = ((x - ox) / w) % 1, v = ((y - oy) / h) % 1;
+        if (u < 0) u += 1; if (v < 0) v += 1;
+        const j = (Math.floor(v * im.h) * im.w + Math.floor(u * im.w)) * 3;
+        set(out, y * w + x, data[j] / 255, data[j + 1] / 255, data[j + 2] / 255);
+      }
+    },
+  },
+
+  equalizer: {
+    name: 'إكولايزر (صوت)',
+    params: [
+      { k: 'c1', type: 'color', d: '#00ff00', label: 'لون الأسفل' },
+      { k: 'c2', type: 'color', d: '#ff0000', label: 'لون الأعلى' },
+      { k: 'gain', type: 'range', min: 0.2, max: 5, step: 0.1, d: 1.5, label: 'الحساسية' },
+      { k: 'mirror', type: 'bool', d: false, label: 'مرآة من المنتصف' },
+    ],
+    render(out, { w, h, p, audio, st }) {
+      const bands = audio.bands || [];
+      const n = bands.length || 16;
+      if (!st.peak || st.peak.length !== w) st.peak = new Float32Array(w);
+      const A = hex(p.c1), B = hex(p.c2);
+      out.fill(0);
+      for (let x = 0; x < w; x++) {
+        const lvl = clamp01((bands[Math.min(n - 1, Math.floor((x / w) * n))] || 0) * p.gain);
+        st.peak[x] = Math.max(lvl, st.peak[x] * 0.9);
+        const v = st.peak[x];
+        for (let y = 0; y < h; y++) {
+          let pos;
+          if (p.mirror) pos = Math.abs(y - (h - 1) / 2) / (h / 2);
+          else pos = (h - 1 - y) / h;
+          if (pos > v) continue;
+          const k = clamp01(pos);
+          set(out, y * w + x, lerp(A[0], B[0], k), lerp(A[1], B[1], k), lerp(A[2], B[2], k));
+        }
+      }
+    },
+  },
+
+  soundpulse: {
+    name: 'نبض الصوت',
+    params: [
+      { k: 'color', type: 'color', d: '#ff0060', label: 'اللون' },
+      { k: 'band', type: 'select', options: [['bass', 'باص'], ['mid', 'متوسط'], ['treble', 'حاد'], ['level', 'الكل']], d: 'bass', label: 'الترددات' },
+      { k: 'gain', type: 'range', min: 0.2, max: 5, step: 0.1, d: 1.5, label: 'الحساسية' },
+      { k: 'hueShift', type: 'bool', d: false, label: 'تغيير اللون مع الإيقاع' },
+    ],
+    render(out, { w, h, t, p, audio, st }) {
+      const v = clamp01((audio[p.band] || 0) * p.gain);
+      st.v = Math.max(v, (st.v || 0) * 0.85);
+      const c = p.hueShift ? hsv(t * 0.1 + st.v * 0.3, 1, 1) : hex(p.color);
+      for (let i = 0; i < w * h; i++) set(out, i, c[0] * st.v, c[1] * st.v, c[2] * st.v);
+    },
+  },
+};
+
+export const BLENDS = [
+  ['normal', 'عادي'], ['add', 'جمع'], ['max', 'الأفتح'], ['multiply', 'ضرب'], ['subtract', 'طرح'],
+];
+
+export function defaultParams(effectId) {
+  const fx = EFFECTS[effectId] || EFFECTS.solid;
+  const p = {};
+  for (const d of fx.params) p[d.k] = d.d;
+  return p;
+}
