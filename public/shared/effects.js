@@ -61,6 +61,13 @@ function decoded(st, key, obj) {
   return st[key];
 }
 
+export const SCRIPT_SAMPLE = `// متاح: x, y (مكان البكسل) · t (الزمن بالثواني) · w, h (حجم المصفوفة)
+// audio.bass · audio.mid · audio.treble · audio.level  (من 0 إلى 1)
+// دوال مساعدة: hsv(h, s, v) · rgb('#ff0000') · lerp(a, b, k) · clamp(v) · noise(x, y)
+// ارجع [أحمر, أخضر, أزرق] كل قيمة من 0 إلى 1
+const d = Math.hypot(x - w / 2, y - h / 2);
+return hsv(d / 25 - t * 0.2, 1, 0.5 + 0.5 * Math.sin(d * 0.8 - t * 5));`;
+
 export const EFFECTS = {
   solid: {
     name: 'لون ثابت',
@@ -366,6 +373,36 @@ export const EFFECTS = {
       st.v = Math.max(v, (st.v || 0) * 0.85);
       const c = p.hueShift ? hsv(t * 0.1 + st.v * 0.3, 1, 1) : hex(p.color);
       for (let i = 0; i < w * h; i++) set(out, i, c[0] * st.v, c[1] * st.v, c[2] * st.v);
+    },
+  },
+  video: {
+    name: 'فيديو / كاميرا',
+    params: [
+      { k: 'source', type: 'video', d: null, label: 'المصدر' },
+      { k: 'mirror', type: 'bool', d: false, label: 'عكس أفقي' },
+      { k: 'gain', type: 'range', min: 0, max: 2, step: 0.01, d: 1, label: 'الإضاءة' },
+    ],
+    render(out, { w, h, p, inputs }) {
+      const v = inputs && inputs.video;
+      if (!v) { out.fill(0); return; }
+      for (let y = 0; y < h; y++) {
+        const sy = Math.min(v.h - 1, Math.floor((y / h) * v.h));
+        for (let x = 0; x < w; x++) {
+          const xx = p.mirror ? w - 1 - x : x;
+          const j = (sy * v.w + Math.min(v.w - 1, Math.floor((xx / w) * v.w))) * 3;
+          set(out, y * w + x, clamp01((v.data[j] / 255) * p.gain), clamp01((v.data[j + 1] / 255) * p.gain), clamp01((v.data[j + 2] / 255) * p.gain));
+        }
+      }
+    },
+  },
+
+  script: {
+    name: 'سكريبت (برمجة)',
+    params: [{ k: 'code', type: 'code', d: SCRIPT_SAMPLE, label: 'الكود' }],
+    // التنفيذ الفعلي داخل المحرّك في بيئة معزولة (engine/script.js)
+    render(out, ctx) {
+      if (ctx.runScript) ctx.runScript(out, ctx);
+      else out.fill(0);
     },
   },
 };

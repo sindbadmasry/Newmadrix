@@ -34,6 +34,8 @@ export function createShow() {
     cues: [],
     patch: { segments: [newSegment()] },
     output: { enabled: false, gamma: 1, sacnPriority: 100 },
+    input: { enabled: false, universe: 0, channel: 1 },
+    midi: [], // [{ target, kind: 'cc'|'note', ch, num }]
   };
 }
 
@@ -47,6 +49,8 @@ export function normalizeShow(s) {
   out.patch = { segments: s.patch?.segments || d.patch.segments };
   out.output = { ...d.output, ...(s.output || {}) };
   out.cues = s.cues || [];
+  out.input = { ...d.input, ...(s.input || {}) };
+  out.midi = Array.isArray(s.midi) ? s.midi : [];
   return out;
 }
 
@@ -54,7 +58,7 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 const findLayer = (s, deck, id) => s.decks[deck]?.layers.find((l) => l.id === id);
 
 // إجراءات تغيّر القيم فقط (لا تحتاج إعادة بناء الواجهة عند المرسِل)
-export const VALUE_ACTIONS = new Set(['setGlobal', 'setParam', 'setLayer', 'setSegment', 'setOutput', 'setCue']);
+export const VALUE_ACTIONS = new Set(['setGlobal', 'setParam', 'setLayer', 'setSegment', 'setOutput', 'setCue', 'setInput']);
 
 export function applyAction(s, a) {
   switch (a.type) {
@@ -130,6 +134,12 @@ export function applyAction(s, a) {
       break;
     case 'setOutput':
       s.output[a.key] = a.value;
+      break;
+    case 'setInput':
+      s.input[a.key] = a.value;
+      break;
+    case 'setMidi':
+      s.midi = Array.isArray(a.midi) ? a.midi : [];
       break;
     case 'addCue':
       s.cues.push({ place: a.place ?? 0, fade: 2, hold: 5 });

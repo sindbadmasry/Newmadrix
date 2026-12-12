@@ -102,7 +102,23 @@ th { color: var(--muted); font-weight: normal; font-size: 12px; }
 tr.current td { background: rgba(62, 166, 255, 0.12); }
 td select, td input { max-width: 150px; }
 .hint { color: var(--muted); font-size: 12px; margin: 6px 0; line-height: 1.7; }
-.grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 14px; }
 fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
 legend { color: var(--accent); padding: 0 6px; }
 fieldset .param { margin: 6px 0; }
+
+textarea.code { width: 100%; font-family: Consolas, "Courier New", monospace; font-size: 13px; line-height: 1.5; tab-size: 2; }
+.code-param { flex-direction: column; align-items: stretch; }
+.script-error { color: var(--danger); font-size: 12px; font-family: Consolas, monospace; }
+.place .pbtns .go { color: var(--ok); font-weight: bold; }
+.filebtn { display: contents; }
+#toast {
+  position: fixed; bottom: 20px; left: 50%; transform: translate(-50%, 30px); opacity: 0;
+  background: var(--panel2); border: 1px solid var(--danger); border-radius: 8px; padding: 10px 16px;
+  transition: all .25s; pointer-events: none; z-index: 10;
+}
+#toast.show { opacity: 1; transform: translate(-50%, 0); }
+fieldset { min-width: 0; }
+fieldset .param { flex-wrap: wrap; }
+fieldset .param input[type=number] { width: 64px; }
+a { color: inherit; text-decoration: none; }

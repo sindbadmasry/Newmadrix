@@ -1,10 +1,12 @@
 // الميكسر: يرسم طبقات كل Deck ثم يمزج A و B بالـ Crossfader
 import { EFFECTS } from '../public/shared/effects.js';
+import { runScript } from './script.js';
 
 export class Mixer {
   constructor() {
     this.layerState = new Map(); // حالة داخلية لكل طبقة (نار، نجوم...)
     this.size = 0;
+    this.errors = {}; // أخطاء السكريبت لكل طبقة
   }
 
   ensure(w, h) {
@@ -35,15 +37,17 @@ export class Mixer {
       } catch (e) {
         continue; // مؤثر معطوب لا يوقف العرض كله
       }
+      if (st.error) this.errors[layer.id] = st.error;
       blend(dst, this.tmp, layer.opacity, layer.blend);
     }
     return alive;
   }
 
-  render(show, t, dt, audio) {
+  render(show, t, dt, audio, inputs = {}) {
     const { w, h } = show.matrix;
     this.ensure(w, h);
-    const ctx = { w, h, t, dt, audio };
+    this.errors = {};
+    const ctx = { w, h, t, dt, audio, inputs, runScript };
     const a = this.renderDeck(show.decks.A, this.A, ctx);
     const b = this.renderDeck(show.decks.B, this.B, ctx);
     // تنظيف حالات الطبقات المحذوفة

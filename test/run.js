@@ -11,6 +11,9 @@ import { createShow, applyAction } from '../public/shared/state.js';
 import { Mixer } from '../engine/mixer.js';
 import { buildPatch, fillDmx, segmentCoords } from '../engine/patch.js';
 import { artDmxPacket, sacnPacket } from '../engine/output.js';
+import { runScript, touchesScript } from '../engine/script.js';
+import { parseArtDmx } from '../engine/input.js';
+import { start } from '../server.js';
 
 let passed = 0;
 async function test(name, fn) {
@@ -171,6 +174,104 @@ await test('engine sends Art-Net and sACN over UDP', async () => {
   } finally {
     srv.kill(); udpArt.close(); udpSacn.close();
   }
+});
+
+
+const runCode = (code, st = {}) => {
+  const out = new Float32Array(2 * 1 * 3);
+  runScript(out, { w: 2, h: 1, t: 0.5, audio: { bass: 0.25 }, p: { code }, st });
+  return { out: [...out], st };
+};
+
+await test('script effect: pixels, helpers, audio, clamping', () => {
+  assert.deepEqual(runCode('return [x, audio.bass * 4, 2];').out, [0, 1, 1, 1, 1, 1]);
+  const { out } = runCode("return rgb('#ff0000');");
+  assert.deepEqual(out, [1, 0, 0, 1, 0, 0]);
+});
+
+await test('script effect: syntax error, runtime error, infinite loop', () => {
+  assert.match(runCode('return [;').st.error, /Unexpected/);
+  assert.ok(runCode('return foo.bar;').st.error);
+  const t = Date.now();
+  const r = runCode('while (true) {}');
+  assert.match(r.st.error, /وقتًا طويلاً/);
+  assert.ok(Date.now() - t < 2000);
+  assert.deepEqual(r.out, [0, 0, 0, 0, 0, 0]);
+});
+
+await test('script sandbox blocks access to the engine', () => {
+  const tries = [
+    "return [typeof process === 'undefined' ? 0 : 1, typeof require === 'undefined' ? 0 : 1, 0];",
+    "const P = this.constructor.constructor('return process')(); return [1,1,1];",
+    "const F = (function(){}).constructor; F('return 1')(); return [1,1,1];",
+    "eval('1'); return [1,1,1];",
+  ];
+  assert.deepEqual(runCode(tries[0]).out.slice(0, 2), [0, 0]);
+  for (const c of tries.slice(1)) {
+    const r = runCode(c);
+    assert.ok(r.st.error, `expected failure for: ${c}`);
+    assert.deepEqual(r.out, [0, 0, 0, 0, 0, 0]);
+  }
+});
+
+await test('script edits detected for remote-client guard', () => {
+  const show = createShow();
+  show.decks.A.layers = [{ id: 's', effect: 'script', params: { code: '' } }, { id: 'n', effect: 'solid', params: {} }];
+  assert.ok(touchesScript(show, { type: 'addLayer', effect: 'script' }));
+  assert.ok(touchesScript(show, { type: 'setParam', deck: 'A', id: 's', key: 'code', value: 'x' }));
+  assert.ok(!touchesScript(show, { type: 'setParam', deck: 'A', id: 'n', key: 'color', value: '#fff' }));
+  assert.ok(touchesScript(show, { type: 'replaceShow', show }));
+  assert.ok(!touchesScript(show, { type: 'setGlobal', key: 'master', value: 1 }));
+});
+
+await test('video effect samples the incoming frame', () => {
+  const out = new Float32Array(2 * 1 * 3);
+  const video = { w: 2, h: 1, data: new Uint8Array([255, 0, 0, 0, 0, 255]) };
+  EFFECTS.video.render(out, { w: 2, h: 1, p: { mirror: true, gain: 1 }, inputs: { video } });
+  assert.deepEqual([...out], [0, 0, 1, 1, 0, 0]);
+});
+
+await test('Art-Net input parser', () => {
+  const pkt = artDmxPacket(9, 1, new Uint8Array(512).fill(7));
+  const r = parseArtDmx(pkt);
+  assert.equal(r.universe, 9);
+  assert.equal(r.data[511], 7);
+  assert.equal(parseArtDmx(Buffer.from('nope')), null);
+});
+
+await test('console control via Art-Net input (master, place, blackout)', async () => {
+  const showFile = path.join(os.tmpdir(), `pm-in-${process.pid}.json`);
+  const app = await start({ port: 0, host: '127.0.0.1', showFile, log: () => {} });
+  const ws = new WebSocket(`ws://127.0.0.1:${app.port}`);
+  const msgs = [];
+  ws.on('message', (d, bin) => { if (!bin) msgs.push(JSON.parse(d)); });
+  await new Promise((r) => ws.once('open', r));
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(msgs[0].local, true);
+  const send = (action) => ws.send(JSON.stringify({ type: 'action', action }));
+  send({ type: 'savePlace', deck: 'A', place: 4, name: 'p5' });
+  send({ type: 'setInput', key: 'universe', value: 2 });
+  send({ type: 'setInput', key: 'channel', value: 10 });
+  send({ type: 'setInput', key: 'enabled', value: true });
+  await new Promise((r) => setTimeout(r, 200));
+  const sock = dgram.createSocket('udp4');
+  const dmx = (vals) => {
+    const d = new Uint8Array(512); vals.forEach((v, i) => (d[9 + i] = v));
+    return new Promise((r) => sock.send(artDmxPacket(2, 1, d), 6454, '127.0.0.1', r));
+  };
+  await dmx([128, 0, 0, 0, 0]);
+  await new Promise((r) => setTimeout(r, 150));
+  await dmx([255, 0, 5, 200, 0]);
+  await new Promise((r) => setTimeout(r, 300));
+  const acts = msgs.filter((m) => m.type === 'action').map((m) => m.action);
+  assert.ok(acts.some((a) => a.type === 'setGlobal' && a.key === 'master' && Math.abs(a.value - 128 / 255) < 1e-6));
+  assert.ok(acts.some((a) => a.type === 'setGlobal' && a.key === 'master' && a.value === 1));
+  assert.ok(acts.some((a) => a.type === 'loadPlace' && a.place === 4 && a.deck === 'B'));
+  assert.ok(acts.some((a) => a.type === 'setGlobal' && a.key === 'blackout' && a.value === true));
+  const lastLive = msgs.filter((m) => m.type === 'live').pop();
+  assert.ok(lastLive.input.listening && lastLive.input.packets >= 2);
+  sock.close(); ws.close();
+  await app.close();
 });
 
 console.log(`\n${passed} اختبار ناجح`);

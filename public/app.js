@@ -1,6 +1,8 @@
 // واجهة التحكم
 import { EFFECTS, BLENDS } from './shared/effects.js';
 import { applyAction, VALUE_ACTIONS, PLACES, uid, createShow } from './shared/state.js';
+import { createVideoSource } from './video.js';
+import { createMidi, midiTargets, describe as describeMidi } from './midi.js';
 
 const $ = (s) => document.querySelector(s);
 const ORDERS = ['RGB', 'RBG', 'GRB', 'GBR', 'BRG', 'BGR', 'RGBW', 'GRBW', 'W'];
@@ -9,7 +11,7 @@ const CORNERS = [['tl', 'أعلى يسار'], ['tr', 'أعلى يمين'], ['bl'
 
 let show = null;
 let ws = null;
-const ui = { tab: 'layers', deck: 'A', dirty: false };
+const ui = { tab: 'layers', deck: 'A', dirty: false, local: true };
 let live = { cue: { active: false, index: -1 }, out: {} };
 
 // ---------- أداة بناء عناصر ----------
@@ -42,10 +44,20 @@ function connect() {
   ws.onmessage = (ev) => {
     if (typeof ev.data !== 'string') return drawFrames(ev.data);
     const m = JSON.parse(ev.data);
-    if (m.type === 'state') { show = m.show; renderAll(); }
+    if (m.type === 'state') {
+      show = m.show; ui.local = m.local !== false; renderAll();
+      if (show.midi.length) midi.enable();
+    }
+    else if (m.type === 'error') toast(m.message);
     else if (m.type === 'action') { show = applyAction(show, m.action); scheduleRender(); }
     else if (m.type === 'live') updateLive(m);
   };
+}
+
+function toast(text) {
+  const t = $('#toast');
+  t.textContent = text; t.classList.add('show');
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.remove('show'), 4000);
 }
 
 function send(msg) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg)); }
@@ -144,6 +156,11 @@ function updateLive(m) {
   document.querySelectorAll('tr[data-cue]').forEach((tr) => tr.classList.toggle('current', +tr.dataset.cue === m.cue.index));
   const cs = $('#cueStatus');
   if (cs) cs.textContent = m.cue.active ? `يعمل — المشهد رقم ${m.cue.index + 1}` : 'متوقف';
+  document.querySelectorAll('[data-script-error]').forEach((el) => {
+    el.textContent = (m.scriptErrors || {})[el.dataset.scriptError] || '';
+  });
+  const is = $('#inputStatus');
+  if (is && m.input) is.textContent = m.input.error ? `⚠ ${m.input.error}` : m.input.listening ? `يستمع · ${m.input.packets} حزمة مستقبلة` : 'متوقف';
 }
 
 $('#btnOutput').onclick = () => act({ type: 'setOutput', key: 'enabled', value: !show.output.enabled }, false);
@@ -243,6 +260,25 @@ function paramControl(deck, l, d) {
           set(await imageToRgb(f));
         } }),
         h('span', { class: 'muted' }, v ? `محمّلة (${v.w}×${v.h})` : 'لا توجد صورة'));
+    case 'video':
+      return h('div', { class: 'param', style: 'grid-column:1/-1' }, h('span', {}, d.label),
+        h('span', { class: 'muted' }, video.active ? `يعمل: ${video.label}` : 'لا يوجد مصدر'),
+        h('span', { class: 'filebtn' }, h('button', { onclick: (e) => e.currentTarget.nextSibling.click() }, '🎞 ملف فيديو'),
+          h('input', { type: 'file', accept: 'video/*', hidden: true, onchange: (e) => { const f = e.target.files[0]; if (f) video.file(f).catch((err) => toast('تعذّر تشغيل الفيديو: ' + err.message)); } })),
+        h('button', { onclick: () => video.camera().catch(() => toast('تعذّر فتح الكاميرا')) }, '📷 الكاميرا'),
+        h('button', { onclick: () => video.screen().catch(() => toast('تم إلغاء التقاط الشاشة')) }, '🖥 الشاشة'),
+        video.active && h('button', { class: 'del', onclick: () => video.stop() }, 'إيقاف'),
+        h('span', { class: 'muted', style: 'flex-basis:100%' }, 'المصدر مشترك بين كل طبقات الفيديو، ويُشغَّل من هذه النافذة (لازم تفضل مفتوحة).'));
+    case 'code': {
+      const ta = h('textarea', { class: 'code', rows: 9, dir: 'ltr', spellcheck: 'false', value: v, disabled: !ui.local,
+        onkeydown: (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); set(ta.value); } } });
+      return h('div', { class: 'param code-param', style: 'grid-column:1/-1' },
+        ta,
+        h('div', { class: 'row' },
+          h('button', { class: 'primary', disabled: !ui.local, onclick: () => set(ta.value) }, 'تطبيق الكود (Ctrl+Enter)'),
+          h('span', { class: 'script-error', 'data-script-error': l.id }),
+          !ui.local && h('span', { class: 'muted' }, 'تعديل الكود متاح فقط من الجهاز اللي شغال عليه البرنامج.')));
+    }
     default:
       return null;
   }
@@ -305,6 +341,7 @@ function renderStorage() {
     grid.append(h('div', { class: 'place' + (pl ? '' : ' empty') },
       h('div', { class: 'pname' }, `${i + 1}. ${pl ? pl.name : 'فارغ'}`),
       h('div', { class: 'pbtns' },
+        pl && h('button', { class: 'go', title: 'تحميل في الـ Deck غير الظاهر والانتقال إليه', onclick: () => send({ type: 'cmd', cmd: 'goPlace', place: i, dur: +$('#fadeTime').value }) }, 'GO'),
         pl && h('button', { class: 'la', onclick: () => act({ type: 'loadPlace', deck: 'A', place: i }) }, '← A'),
         pl && h('button', { class: 'lb', onclick: () => act({ type: 'loadPlace', deck: 'B', place: i }) }, '← B'),
         h('button', { onclick: () => {
@@ -413,8 +450,44 @@ function renderSettings() {
         h('button', { onclick: () => $('#fileImport').click() }, 'استيراد عرض'),
         h('button', { class: 'del', onclick: () => confirm('عرض جديد فارغ؟ سيُحذف العرض الحالي.') && act({ type: 'replaceShow', show: createShow() }) }, 'عرض جديد'),
       ),
-      h('p', { class: 'hint' }, 'العرض يُحفظ تلقائيًا على الجهاز اللي شغال عليه المحرّك (data/show.json).'),
+      h('p', { class: 'hint' }, 'العرض يُحفظ تلقائيًا على الجهاز اللي شغال عليه المحرّك.'),
     ),
+    renderMidiSettings(),
+    h('fieldset', {}, h('legend', {}, 'التحكم من كونسول إضاءة (Art-Net In)'),
+      h('label', { class: 'param' }, h('span', {}, 'تفعيل'), h('input', { type: 'checkbox', checked: show.input.enabled, onchange: (e) => act({ type: 'setInput', key: 'enabled', value: e.target.checked }, true) })),
+      num('Universe', show.input.universe, { min: 0, max: 32767 }, (e) => act({ type: 'setInput', key: 'universe', value: +e.target.value })),
+      num('أول قناة', show.input.channel, { min: 1, max: 508 }, (e) => act({ type: 'setInput', key: 'channel', value: +e.target.value })),
+      h('div', { class: 'param' }, h('span', {}, 'الحالة'), h('span', { id: 'inputStatus', class: 'muted' }, '—')),
+      h('p', { class: 'hint' }, `القنوات بالترتيب من "أول قناة": ${INPUT_CHANNELS.map((c, i) => `${i + 1}) ${c}`).join(' · ')}`),
+    ),
+  );
+}
+
+const INPUT_CHANNELS = ['الماستر', 'الكروس فيدر', 'تشغيل مشهد (1..48)', 'إطفاء كامل (فوق 50%)', 'زمن الانتقال (0..10 ث)'];
+
+function renderMidiSettings() {
+  const st = midi.state;
+  const targets = midiTargets(PLACES);
+  const setList = (list) => act({ type: 'setMidi', midi: list });
+  const rows = show.midi.map((m, i) => h('tr', {},
+    h('td', {}, h('select', { onchange: (e) => setList(show.midi.map((x, j) => (j === i ? { ...x, target: e.target.value } : x))) }, opts(targets, m.target))),
+    h('td', {}, describeMidi(m)),
+    h('td', {},
+      h('button', { class: 'small' + (st.learn === i ? ' primary' : ''), onclick: () => midi.learn(i) }, st.learn === i ? 'حرّك أي زر...' : 'تعلّم'), ' ',
+      h('button', { class: 'small del', onclick: () => setList(show.midi.filter((_, j) => j !== i)) }, '✕')),
+  ));
+  return h('fieldset', { style: 'grid-column:1/-1' }, h('legend', {}, 'التحكم بـ MIDI'),
+    h('div', { class: 'row' },
+      st.access ? h('span', { class: 'muted' }, st.devices.length ? `الأجهزة: ${st.devices.join('، ')}` : 'لا يوجد جهاز MIDI متصل')
+        : h('button', { onclick: () => midi.enable() }, 'تفعيل MIDI'),
+      st.error && h('span', { class: 'script-error' }, st.error),
+      h('span', { class: 'muted', id: 'midiActivity' }, st.activity ? `آخر إشارة: ${st.activity}` : ''),
+      h('span', { style: 'flex:1' }),
+      h('button', { onclick: () => { setList([...show.midi, { target: 'master', kind: 'cc', ch: 0, num: null }]); midi.enable(); midi.learn(show.midi.length - 1); } }, '+ إضافة تحكم'),
+    ),
+    h('p', { class: 'hint' }, 'اضغط "تعلّم" ثم حرّك الفيدر أو اضغط الزر في جهاز الـ MIDI ليتم ربطه. التحكم بالـ MIDI يعمل طالما هذه النافذة مفتوحة.'),
+    h('table', {}, h('thead', {}, h('tr', {}, ['الوظيفة', 'التحكم', ''].map((t) => h('th', {}, t)))),
+      h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colspan: 3, class: 'muted' }, 'لا يوجد ربط بعد.')))),
   );
 }
 
@@ -463,5 +536,32 @@ function sendAudio() {
   $('#audioMeter').style.width = `${Math.min(100, audio.level * 250)}%`;
   send({ type: 'audio', audio });
 }
+
+// ---------- الفيديو و MIDI ----------
+const video = createVideoSource({
+  getSize: () => show.matrix,
+  sendBinary: (buf) => { if (ws && ws.readyState === 1 && ws.bufferedAmount < 4e6) ws.send(buf); },
+  onChange: () => { if (ui.tab === 'layers') scheduleRender(); },
+});
+
+const midi = createMidi({
+  getMappings: () => show.midi,
+  setMappings: (list) => act({ type: 'setMidi', midi: list }),
+  onValue: (target, v) => {
+    act({ type: 'setGlobal', key: target, value: v });
+  },
+  onTrigger: (target) => {
+    const fade = +$('#fadeTime').value;
+    if (target === 'blackout' || target === 'freeze') act({ type: 'setGlobal', key: target, value: !show[target] });
+    else if (target === 'autoFade') send({ type: 'cmd', cmd: 'autoFade', dur: fade });
+    else if (target === 'cueGo' || target === 'cueStop') send({ type: 'cmd', cmd: target });
+    else if (target.startsWith('place:')) send({ type: 'cmd', cmd: 'goPlace', place: +target.slice(6), dur: fade });
+  },
+  onChange: (light) => {
+    const a = $('#midiActivity');
+    if (light) { if (a) a.textContent = `آخر إشارة: ${midi.state.activity}`; return; }
+    if (ui.tab === 'settings') scheduleRender();
+  },
+});
 
 connect();
