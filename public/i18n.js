@@ -5,7 +5,7 @@
 
 const EN = {
   // ---------- الشريط العلوي والصفحة ----------
-  'PixelMapper — تحكم إضاءة LED': 'PixelMapper — LED lighting control',
+  'ArabMatrix — تحكم إضاءة LED': 'ArabMatrix — LED lighting control',
   'غير متصل': 'Offline',
   'متصل': 'Online',
   'الإرسال: متوقف': 'Output: off',

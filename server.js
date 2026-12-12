@@ -1,4 +1,4 @@
-// PixelMapper — محرّك إضاءة LED بنظام Pixel Mapping
+// ArabMatrix — محرّك إضاءة LED بنظام Pixel Mapping
 // يشغّل المؤثرات ويرسلها Art-Net / sACN، ويقدّم واجهة تحكم عبر المتصفح
 // يعمل وحده (node server.js) أو من داخل تطبيق سطح المكتب (electron/main.js)
 import http from 'node:http';
@@ -301,7 +301,7 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
     server.once('error', reject);
     server.listen(port, host, () => {
       const actual = server.address().port;
-      log(`PixelMapper يعمل: افتح http://localhost:${actual}`);
+      log(`ArabMatrix يعمل: افتح http://localhost:${actual}`);
       tick();
       resolve({
         port: actual,

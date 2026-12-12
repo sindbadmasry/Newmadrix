@@ -1,4 +1,6 @@
-# PixelMapper — برنامج تحكم في إضاءة LED (Pixel Mapping)
+# ArabMatrix — برنامج تحكم في إضاءة LED (Pixel Mapping)
+
+> كان اسمه سابقًا PixelMapper. النسخة الجديدة بتنقل العرض والإعدادات من النسخة القديمة تلقائيًا.
 
 برنامج أصلي مفتوح للتحكم في شاشات وشرائط LED بالبكسل، بنفس فكرة برامج الـ Pixel Mapping الاحترافية:
 محرّك مؤثرات + ميكسر بـ Deck A / Deck B + بنك مشاهد + قائمة تشغيل + باتش + إرسال **Art-Net** و **sACN (E1.31)** و **DDP** (WLED) و **USB-DMX**،
@@ -7,10 +9,10 @@
 ## التشغيل
 
 ### نسخة ويندوز (exe)
-من صفحة **Actions** في الريبو، افتح آخر تشغيل ناجح لـ "Build Windows app" ونزّل الملف **PixelMapper-Windows**. فيه ملفان:
+من صفحة **Actions** في الريبو، افتح آخر تشغيل ناجح لـ "Build Windows app" ونزّل الملف **ArabMatrix-Windows**. فيه ملفان:
 
-- `PixelMapper-Setup-x.y.z.exe` — برنامج تثبيت عادي (يعمل اختصار على سطح المكتب).
-- `PixelMapper-Portable-x.y.z.exe` — نسخة محمولة تشتغل مباشرة بدون تثبيت.
+- `ArabMatrix-Setup-x.y.z.exe` — برنامج تثبيت عادي (يعمل اختصار على سطح المكتب).
+- `ArabMatrix-Portable-x.y.z.exe` — نسخة محمولة تشتغل مباشرة بدون تثبيت.
 
 > أول مرة يشتغل البرنامج، ويندوز هيسألك تسمح له بالشبكة: اختار **السماح** (ضروري لإرسال Art-Net / sACN).
 > البرنامج غير موقّع رقميًا، فممكن يظهر تحذير "Windows protected your PC": اضغط More info ثم Run anyway.

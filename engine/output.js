@@ -118,7 +118,7 @@ export class Output {
       }
       if (u.protocol === 'sacn') {
         const uni = Math.max(1, Math.min(63999, u.universe));
-        pkt = sacnPacket(uni, seq, u.data, this.cid, 'PixelMapper', priority);
+        pkt = sacnPacket(uni, seq, u.data, this.cid, 'ArabMatrix', priority);
         host = u.ip || `239.255.${uni >> 8}.${uni & 255}`;
         port = SACN_PORT;
       } else {

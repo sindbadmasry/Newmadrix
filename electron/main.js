@@ -59,6 +59,18 @@ const RELEASES = 'https://github.com/sindbadmasry/Newmadrix/releases';
 let settingsFile = null;
 let lang = 'ar';
 const T = () => TEXT[lang];
+// البرنامج كان اسمه PixelMapper: أول تشغيل بالاسم الجديد بينقل العرض والإعدادات والأغاني من المجلد القديم
+function migrateOldData() {
+  const now = app.getPath('userData');
+  const old = ['pixelmapper', 'PixelMapper'].map((n) => path.join(app.getPath('appData'), n)).find((d) => fs.existsSync(d));
+  if (!old || old.toLowerCase() === now.toLowerCase() || fs.existsSync(path.join(now, 'show.json'))) return;
+  for (const name of ['show.json', 'settings.json', 'Local Storage', 'IndexedDB']) {
+    const from = path.join(old, name);
+    if (!fs.existsSync(from)) continue;
+    try { fs.cpSync(from, path.join(now, name), { recursive: true, force: false, errorOnExist: false }); } catch {}
+  }
+}
+
 function loadSettings() {
   settingsFile = path.join(app.getPath('userData'), 'settings.json');
   try { lang = JSON.parse(fs.readFileSync(settingsFile, 'utf8')).lang === 'en' ? 'en' : 'ar'; } catch {}
@@ -83,22 +95,22 @@ function setupUpdater() {
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.on('update-available', (info) => {
-    if (manualCheck) dialog.showMessageBox(win, { type: 'info', title: 'PixelMapper', message: T().available(info.version), buttons: [T().ok] });
+    if (manualCheck) dialog.showMessageBox(win, { type: 'info', title: 'ArabMatrix', message: T().available(info.version), buttons: [T().ok] });
     manualCheck = false;
   });
   autoUpdater.on('update-not-available', () => {
-    if (manualCheck) dialog.showMessageBox(win, { type: 'info', title: 'PixelMapper', message: T().upToDate, detail: `PixelMapper ${app.getVersion()}`, buttons: [T().ok] });
+    if (manualCheck) dialog.showMessageBox(win, { type: 'info', title: 'ArabMatrix', message: T().upToDate, detail: `ArabMatrix ${app.getVersion()}`, buttons: [T().ok] });
     manualCheck = false;
   });
   autoUpdater.on('error', (e) => {
-    if (manualCheck) dialog.showMessageBox(win, { type: 'warning', title: 'PixelMapper', message: T().updError, detail: String(e && e.message || e), buttons: [T().ok] });
+    if (manualCheck) dialog.showMessageBox(win, { type: 'warning', title: 'ArabMatrix', message: T().updError, detail: String(e && e.message || e), buttons: [T().ok] });
     manualCheck = false;
   });
   autoUpdater.on('update-downloaded', async (info) => {
     if (updateReady) return;
     updateReady = true;
     const r = await dialog.showMessageBox(win, {
-      type: 'info', title: 'PixelMapper', message: T().ready(info.version), detail: T().readyDetail,
+      type: 'info', title: 'ArabMatrix', message: T().ready(info.version), detail: T().readyDetail,
       buttons: [T().restart, T().later], defaultId: 0, cancelId: 1,
     });
     if (r.response === 0) {
@@ -113,7 +125,7 @@ function setupUpdater() {
 
 function checkNow() {
   if (!canUpdate()) {
-    dialog.showMessageBox(win, { type: 'info', title: 'PixelMapper', message: T().noUpdater, buttons: [T().releases, T().ok], cancelId: 1 })
+    dialog.showMessageBox(win, { type: 'info', title: 'ArabMatrix', message: T().noUpdater, buttons: [T().releases, T().ok], cancelId: 1 })
       .then((r) => { if (r.response === 0) shell.openExternal(RELEASES); });
     return;
   }
@@ -167,8 +179,8 @@ function buildMenu() {
         {
           label: t.about,
           click: () => dialog.showMessageBox(win, {
-            type: 'info', title: 'PixelMapper',
-            message: `PixelMapper ${app.getVersion()}`,
+            type: 'info', title: 'ArabMatrix',
+            message: `ArabMatrix ${app.getVersion()}`,
             detail: t.aboutDetail,
           }),
         },
@@ -178,6 +190,7 @@ function buildMenu() {
 }
 
 async function boot() {
+  migrateOldData();
   loadSettings();
   const showFile = path.join(app.getPath('userData'), 'show.json');
   try {
@@ -197,7 +210,7 @@ async function boot() {
 
   win = new BrowserWindow({
     width: 1440, height: 920, minWidth: 900, minHeight: 600,
-    backgroundColor: '#0d0f14', title: 'PixelMapper', show: false,
+    backgroundColor: '#0d0f14', title: 'ArabMatrix', show: false,
     icon: path.join(ROOT, 'build', 'icon.png'),
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: path.join(ROOT, 'electron', 'preload.cjs') },
   });
@@ -213,7 +226,7 @@ async function boot() {
 }
 
 app.whenReady().then(boot).catch((e) => {
-  dialog.showErrorBox('PixelMapper', `${T().engineFail}\n${e.message}`);
+  dialog.showErrorBox('ArabMatrix', `${T().engineFail}\n${e.message}`);
   app.quit();
 });
 

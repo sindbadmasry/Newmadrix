@@ -1,5 +1,5 @@
 {
-  "name": "pixelmapper",
+  "name": "arabmatrix",
   "version": "0.1.0",
   "description": "LED pixel-mapping lighting controller with Art-Net and sACN output",
   "type": "module",
@@ -24,11 +24,11 @@
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0"
   },
-  "author": "PixelMapper",
+  "author": "ArabMatrix",
   "build": {
     "appId": "app.pixelmapper.desktop",
-    "productName": "PixelMapper",
-    "copyright": "PixelMapper",
+    "productName": "ArabMatrix",
+    "copyright": "ArabMatrix",
     "directories": {
       "output": "dist",
       "buildResources": "build"
@@ -53,11 +53,11 @@
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "shortcutName": "PixelMapper",
-      "artifactName": "PixelMapper-Setup-${version}.exe"
+      "shortcutName": "ArabMatrix",
+      "artifactName": "ArabMatrix-Setup-${version}.exe"
     },
     "portable": {
-      "artifactName": "PixelMapper-Portable-${version}.exe"
+      "artifactName": "ArabMatrix-Portable-${version}.exe"
     },
     "npmRebuild": false,
     "asarUnpack": [
