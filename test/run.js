@@ -693,4 +693,30 @@ await test('presets: save, apply, overwrite, remove, script guard', () => {
   assert.ok(!touchesScript(s, { type: 'applyPreset', deck: 'A', id: l.id, index: 0 }));
 });
 
+await test('English UI: exact, templated, nested and list translations', async () => {
+  globalThis.window = { confirm() {}, prompt() {}, alert() {} };
+  globalThis.localStorage = { getItem() {}, setItem() {} };
+  globalThis.document = { documentElement: {}, title: '', body: null };
+  const i18n = await import('../public/i18n.js');
+  assert.equal(i18n.tr('الماستر'), 'الماستر'); // العربي هو الافتراضي
+  try { i18n.setLang('en'); } catch {} // مفيش DOM هنا، المهم اللغة اتغيرت
+  const { tr } = i18n;
+  assert.equal(tr('الماستر'), 'Master');
+  assert.equal(tr('الدمج '), 'Blend ');
+  assert.equal(tr('طبقة 3'), 'Layer 3');
+  assert.equal(tr('يعمل: الكاميرا'), 'Running: Camera');
+  assert.equal(tr('3. فارغ'), '3. empty');
+  assert.equal(tr('5. مشهد 5'), '5. Scene 5');
+  assert.equal(tr('FPS 40 · 512 بكسل · 4 يونيفرس · 1536 قناة · 0 حزمة مُرسلة'), 'FPS 40 · 512 px · 4 universes · 1536 channels · 0 packets sent');
+  assert.equal(tr('القنوات بالترتيب من "أول قناة": 1) الماستر · 3) تشغيل مشهد (1..48)'), 'Channels in order from "First channel": 1) Master · 3) Play scene (1..48)');
+  assert.equal(tr('CC 7 · قناة 1'), 'CC 7 · channel 1');
+  assert.equal(tr('Art-Net 0 → 10.0.0.2'), 'Art-Net 0 → 10.0.0.2');
+  // كل أسماء المؤثرات والإعدادات والقوائم مترجمة
+  const AR = /[؀-ۿ]/;
+  const { BLENDS, BEAT_MODES, TRANSITIONS, PALETTE_OPTIONS } = await import('../public/shared/effects.js');
+  const labels = Object.values(EFFECTS).flatMap((fx) => [fx.name, ...fx.params.flatMap((p) => [p.label || '', ...(p.options || []).map((o) => o[1])])]);
+  for (const t of [...labels, ...[BLENDS, BEAT_MODES, TRANSITIONS, PALETTE_OPTIONS].flat().map((o) => o[1])]) assert.ok(!AR.test(tr(t)), t);
+  i18n.setLang('ar');
+});
+
 console.log(`\n${passed} اختبار ناجح`);

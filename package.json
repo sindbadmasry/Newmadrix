@@ -12,6 +12,7 @@
     "dist": "electron-builder --win --x64 --publish never"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "serialport": "^13.0.0",
     "ws": "^8.18.0"
   },
@@ -61,6 +62,14 @@
     "npmRebuild": false,
     "asarUnpack": [
       "node_modules/@serialport/bindings-cpp/**"
+    ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "sindbadmasry",
+        "repo": "Newmadrix",
+        "releaseType": "release"
+      }
     ]
   }
 }

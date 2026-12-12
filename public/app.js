@@ -1,11 +1,14 @@
 // واجهة التحكم
-import { EFFECTS, BLENDS, BEAT_MODES, TRANSITIONS } from './shared/effects.js';
+import { EFFECTS, BLENDS, BEAT_MODES, TRANSITIONS, SCRIPT_SAMPLE_EN } from './shared/effects.js';
 import { applyAction, VALUE_ACTIONS, PLACES, uid, createShow } from './shared/state.js';
 import { createVideoSource } from './video.js';
 import { createMidi, midiTargets, describe as describeMidi } from './midi.js';
 import { createPatchUI } from './patch-ui.js';
 import { createAudio } from './audio.js';
 import { createTimeline } from './timeline.js';
+import { tr, setLang, getLang, initialLang } from './i18n.js';
+
+setLang(initialLang());
 
 const $ = (s) => document.querySelector(s);
 
@@ -166,6 +169,7 @@ $('#crossfader').oninput = (e) => act({ type: 'setGlobal', key: 'crossfader', va
 $('#btnAutoFade').onclick = () => send({ type: 'cmd', cmd: 'autoFade', dur: +$('#fadeTime').value });
 $('#trType').onchange = (e) => act({ type: 'setTransition', key: 'type', value: e.target.value }, true);
 $('#trSoft').oninput = (e) => act({ type: 'setTransition', key: 'soft', value: +e.target.value });
+$('#btnLang').onclick = () => { setLang(getLang() === 'en' ? 'ar' : 'en'); location.reload(); };
 $('#btnCut').onclick = () => act({ type: 'setGlobal', key: 'crossfader', value: show.crossfader < 0.5 ? 1 : 0 });
 document.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = () => { ui.deck = b.dataset.edit; ui.tab = 'layers'; renderAll(); }));
 document.querySelectorAll('[data-copy]').forEach((b) => (b.onclick = () => {
@@ -195,7 +199,11 @@ function renderLayers() {
     ['A', 'B'].map((d) => h('button', { class: d === deck ? 'primary' : '', onclick: () => { ui.deck = d; renderAll(); } }, `Deck ${d}`)),
     h('span', { style: 'flex:1' }),
     addSel,
-    h('button', { onclick: () => act({ type: 'addLayer', deck, effect: addSel.value, id: uid() }) }, '+ إضافة طبقة'),
+    h('button', { onclick: () => {
+      const id = uid();
+      act({ type: 'addLayer', deck, effect: addSel.value, id });
+      englishScript(deck, id, addSel.value);
+    } }, '+ إضافة طبقة'),
   );
   const list = h('div', { class: 'layers' });
   if (!layers.length) list.append(h('p', { class: 'hint' }, 'لا توجد طبقات. أضف مؤثرًا من القائمة بالأعلى.'));
@@ -207,7 +215,10 @@ function renderLayers() {
       h('div', { class: 'layer-head' },
         h('span', { class: 'num' }, `طبقة ${idx}`),
         h('label', {}, h('input', { type: 'checkbox', checked: l.on, onchange: (e) => act({ type: 'setLayer', deck, id: l.id, key: 'on', value: e.target.checked }, true) }), ' تشغيل'),
-        h('select', { onchange: (e) => act({ type: 'setLayer', deck, id: l.id, key: 'effect', value: e.target.value }, true) }, opts(fxOptions, l.effect)),
+        h('select', { onchange: (e) => {
+          act({ type: 'setLayer', deck, id: l.id, key: 'effect', value: e.target.value }, true);
+          englishScript(deck, l.id, e.target.value);
+        } }, opts(fxOptions, l.effect)),
         h('label', {}, 'الدمج ', h('select', { onchange: (e) => act({ type: 'setLayer', deck, id: l.id, key: 'blend', value: e.target.value }) }, opts(BLENDS, l.blend))),
         h('label', { class: 'param', style: 'min-width:200px' }, 'الشفافية',
           h('input', { type: 'range', min: 0, max: 1, step: 0.01, value: l.opacity, oninput: (e) => act({ type: 'setLayer', deck, id: l.id, key: 'opacity', value: +e.target.value }) })),
@@ -230,6 +241,11 @@ function renderLayers() {
   );
 }
 
+// في الواجهة الإنجليزي، مثال السكريبت يبقى بتعليقات إنجليزي
+function englishScript(deck, id, effect) {
+  if (effect === 'script' && getLang() === 'en') act({ type: 'setParam', deck, id, key: 'code', value: SCRIPT_SAMPLE_EN }, true);
+}
+
 // الإعدادات المحفوظة لكل مؤثر: تطبيق، حفظ الحالي، حذف
 const presetSel = new Map(); // آخر إعداد اتطبق على كل طبقة
 function presetRow(deck, l) {
@@ -244,7 +260,7 @@ function presetRow(deck, l) {
   return h('div', { class: 'row presets' },
     h('span', { class: 'muted' }, 'الإعدادات المحفوظة:'), pick,
     h('button', { class: 'small', onclick: () => {
-      const name = prompt('اسم الإعداد:', `${EFFECTS[l.effect]?.name || ''} ${list.length + 1}`);
+      const name = prompt('اسم الإعداد:', `${tr(EFFECTS[l.effect]?.name || '')} ${list.length + 1}`);
       if (!name) return;
       act({ type: 'savePreset', effect: l.effect, name: name.trim(), params: l.params }, true);
       toast('تم الحفظ');
@@ -374,7 +390,7 @@ function renderStorage() {
         pl && h('button', { class: 'lb', onclick: () => act({ type: 'loadPlace', deck: 'B', place: i }) }, '← B'),
         h('button', { onclick: () => {
           if (pl && !confirm(`استبدال "${pl.name}" بمحتوى Deck ${ui.deck}؟`)) return;
-          act({ type: 'savePlace', deck: ui.deck, place: i, name: pl?.name });
+          act({ type: 'savePlace', deck: ui.deck, place: i, name: pl?.name || tr(`مشهد ${i + 1}`) });
         } }, `حفظ ${ui.deck}`),
         pl && h('button', { onclick: () => { const n = prompt('اسم المشهد', pl.name); if (n) act({ type: 'renamePlace', place: i, name: n }); } }, '✎'),
         pl && h('button', { class: 'del', onclick: () => confirm('حذف المشهد؟') && act({ type: 'clearPlace', place: i }) }, '✕'),

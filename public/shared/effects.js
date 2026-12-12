@@ -135,6 +135,14 @@ export const SCRIPT_SAMPLE = `// متاح: x, y (مكان البكسل) · t (ا
 const d = Math.hypot(x - w / 2, y - h / 2);
 return hsv(d / 25 - t * 0.2, 1, 0.5 + 0.5 * Math.sin(d * 0.8 - t * 5));`;
 
+export const SCRIPT_SAMPLE_EN = `// Available: x, y (pixel position) · t (time in seconds) · w, h (matrix size)
+// audio.bass · audio.mid · audio.treble · audio.level  (0 to 1)
+// beat.bpm · beat.pos (beat number with fraction) · beat.phase (0→1 within the beat) · beat.count
+// Helpers: hsv(h, s, v) · rgb('#ff0000') · lerp(a, b, k) · clamp(v) · noise(x, y)
+// Return [red, green, blue], each from 0 to 1
+const d = Math.hypot(x - w / 2, y - h / 2);
+return hsv(d / 25 - t * 0.2, 1, 0.5 + 0.5 * Math.sin(d * 0.8 - t * 5));`;
+
 export const EFFECTS = {
   solid: {
     name: 'لون ثابت',

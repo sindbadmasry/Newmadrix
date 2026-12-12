@@ -1,6 +1,7 @@
 // تبويب الباتش: الأجزاء، الرسم بالماوس، أنماط الاختبار، البحث عن الكنترولرات، مراقبة DMX
 import { segmentCoords, segmentBounds, parsePointsCsv } from './shared/geometry.js';
 import { hsv } from './shared/effects.js';
+import { tr } from './i18n.js';
 
 const ORDERS = ['RGB', 'RBG', 'GRB', 'GBR', 'BRG', 'BGR', 'RGBW', 'GRBW', 'W'];
 const WIRINGS = [['rows-serp', 'صفوف متعرجة (Snake)'], ['rows', 'صفوف عادية'], ['cols-serp', 'أعمدة متعرجة'], ['cols', 'أعمدة عادية']];
@@ -286,11 +287,11 @@ export function createPatchUI(app) {
       h('div', { class: 'row' },
         h('button', { onclick: () => confirmReplace() && app.act({ type: 'autoPatch', protocol: 'artnet', id: app.uid() }) }, 'باتش تلقائي Art-Net'),
         h('button', { onclick: () => confirmReplace() && app.act({ type: 'autoPatch', protocol: 'sacn', id: app.uid() }) }, 'باتش تلقائي sACN'),
-        h('button', { onclick: () => app.act({ type: 'addSegment', seg: { id: app.uid(), name: `خرج ${segs().length + 1}`, w: show.matrix.w, h: show.matrix.h } }) }, '+ جزء مستطيل'),
+        h('button', { onclick: () => app.act({ type: 'addSegment', seg: { id: app.uid(), name: tr(`خرج ${segs().length + 1}`), w: show.matrix.w, h: show.matrix.h } }) }, '+ جزء مستطيل'),
         h('button', { onclick: () => {
           const id = app.uid();
           st.draw = id; st.sel = id;
-          app.act({ type: 'addSegment', seg: { id, name: `حر ${segs().length + 1}`, x: 0, y: 0, w: 1, h: 1, points: [] } });
+          app.act({ type: 'addSegment', seg: { id, name: tr(`حر ${segs().length + 1}`), x: 0, y: 0, w: 1, h: 1, points: [] } });
           app.toast('ارسم البكسلات بالترتيب على الخرج الرئيسي (اضغط واسحب)');
         } }, '+ جزء حر (رسم)'),
         h('span', { class: 'muted' }, `الإجمالي: ${o.pixels ?? 0} بكسل · ${o.universes ?? 0} يونيفرس · ${o.channels ?? 0} قناة`),
