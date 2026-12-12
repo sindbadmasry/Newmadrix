@@ -91,14 +91,16 @@ export function touchesScript(show, a) {
   switch (a.type) {
     case 'addLayer': return a.effect === 'script';
     case 'setLayer': return a.key === 'effect' && a.value === 'script';
-    case 'setParam': return isScript(show.decks[a.deck]?.layers.find((l) => l.id === a.id));
+    case 'setParam':
+    case 'applyPreset': return isScript(show.decks[a.deck]?.layers.find((l) => l.id === a.id));
+    case 'savePreset': return a.effect === 'script';
     case 'replaceShow': {
       const s = a.show || {};
       const layers = [
         ...(s.decks?.A?.layers || []), ...(s.decks?.B?.layers || []),
         ...(s.storage || []).flatMap((p) => (p && p.layers) || []),
       ];
-      return layers.some(isScript);
+      return layers.some(isScript) || !!(s.presets && s.presets.script);
     }
     default: return false;
   }

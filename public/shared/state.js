@@ -1,5 +1,5 @@
 // حالة العرض + الإجراءات — نفس الكود يعمل في المحرّك وفي الواجهة
-import { EFFECTS, defaultParams } from './effects.js';
+import { EFFECTS, defaultParams, TRANSITIONS } from './effects.js';
 
 export const PLACES = 48;
 
@@ -38,6 +38,8 @@ export function createShow() {
     midi: [], // [{ target, kind: 'cc'|'note', ch, num }]
     cueUnit: 'sec', // sec | beats
     timeline: { events: [], source: 'song', offset: 0, song: '' }, // events: [{ id, t, place, fade }]
+    transition: { type: 'fade', soft: 0.2 },
+    presets: {}, // effect -> [{ name, params }]
   };
 }
 
@@ -56,6 +58,8 @@ export function normalizeShow(s) {
   out.cueUnit = s.cueUnit === 'beats' ? 'beats' : 'sec';
   out.timeline = { ...d.timeline, ...(s.timeline || {}) };
   if (!Array.isArray(out.timeline.events)) out.timeline.events = [];
+  out.transition = { ...d.transition, ...(s.transition || {}) };
+  out.presets = s.presets && typeof s.presets === 'object' && !Array.isArray(s.presets) ? s.presets : {};
   return out;
 }
 
@@ -63,7 +67,7 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 const findLayer = (s, deck, id) => s.decks[deck]?.layers.find((l) => l.id === id);
 
 // إجراءات تغيّر القيم فقط (لا تحتاج إعادة بناء الواجهة عند المرسِل)
-export const VALUE_ACTIONS = new Set(['setGlobal', 'setParam', 'setLayer', 'setSegment', 'setOutput', 'setCue', 'setInput', 'setTimeline', 'setTlEvent']);
+export const VALUE_ACTIONS = new Set(['setGlobal', 'setParam', 'setLayer', 'setSegment', 'setOutput', 'setCue', 'setInput', 'setTimeline', 'setTlEvent', 'setTransition']);
 
 export function applyAction(s, a) {
   switch (a.type) {
@@ -95,6 +99,31 @@ export function applyAction(s, a) {
       if (!l) break;
       if (a.key === 'effect' && EFFECTS[a.value]) { l.effect = a.value; l.params = defaultParams(a.value); }
       else if (['opacity', 'blend', 'on', 'beat', 'tempo'].includes(a.key)) l[a.key] = a.value;
+      break;
+    }
+    case 'setTransition':
+      if (a.key === 'type' && TRANSITIONS.some(([k]) => k === a.value)) s.transition.type = a.value;
+      if (a.key === 'soft') s.transition.soft = Math.max(0.01, Math.min(1, Number(a.value) || 0.2));
+      break;
+    case 'savePreset': {
+      if (!EFFECTS[a.effect] || !a.params || typeof a.params !== 'object') break;
+      const list = (s.presets[a.effect] ||= []);
+      const name = String(a.name || `إعداد ${list.length + 1}`).slice(0, 40);
+      const i = list.findIndex((x) => x.name === name);
+      const entry = { name, params: clone(a.params) };
+      if (i >= 0) list[i] = entry; else list.push(entry);
+      break;
+    }
+    case 'removePreset': {
+      const list = s.presets[a.effect];
+      if (list) list.splice(a.index | 0, 1);
+      if (list && !list.length) delete s.presets[a.effect];
+      break;
+    }
+    case 'applyPreset': {
+      const l = findLayer(s, a.deck, a.id);
+      const pr = l && s.presets[l.effect] && s.presets[l.effect][a.index | 0];
+      if (pr) l.params = { ...defaultParams(l.effect), ...clone(pr.params) };
       break;
     }
     case 'setParam': {

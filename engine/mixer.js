@@ -1,5 +1,5 @@
 // الميكسر: يرسم طبقات كل Deck ثم يمزج A و B بالـ Crossfader
-import { EFFECTS, beatEnvelope } from '../public/shared/effects.js';
+import { EFFECTS, beatEnvelope, transitionMap } from '../public/shared/effects.js';
 import { runScript } from './script.js';
 
 export class Mixer {
@@ -59,7 +59,22 @@ export class Mixer {
     if (show.freeze) return this.out;
     const x = show.crossfader, m = show.blackout ? 0 : show.master;
     const { A, B, out } = this;
-    for (let i = 0; i < out.length; i++) out[i] = (A[i] * (1 - x) + B[i] * x) * m;
+    const tr = show.transition || {};
+    if (!tr.type || tr.type === 'fade' || x <= 0 || x >= 1) {
+      for (let i = 0; i < out.length; i++) out[i] = (A[i] * (1 - x) + B[i] * x) * m;
+      return out;
+    }
+    // انتقال بشكل: كل بكسل بيقلب من A لـ B في وقته حسب الخريطة، والنعومة بتحدد عرض الحافة
+    const key = `${tr.type}|${w}|${h}`;
+    if (this.trKey !== key) { this.trKey = key; this.trMap = transitionMap(tr.type, w, h); }
+    const T = this.trMap, soft = Math.max(0.01, Math.min(1, tr.soft ?? 0.2)), xs = x * (1 + soft);
+    for (let i = 0, o = 0; i < T.length; i++, o += 3) {
+      let k = (xs - T[i]) / soft;
+      k = k < 0 ? 0 : k > 1 ? 1 : k;
+      out[o] = (A[o] + (B[o] - A[o]) * k) * m;
+      out[o + 1] = (A[o + 1] + (B[o + 1] - A[o + 1]) * k) * m;
+      out[o + 2] = (A[o + 2] + (B[o + 2] - A[o + 2]) * k) * m;
+    }
     return out;
   }
 }
@@ -79,6 +94,18 @@ function blend(d, s, o, mode) {
     case 'subtract':
       for (let i = 0; i < n; i++) d[i] = Math.max(0, d[i] - s[i] * o);
       break;
+    case 'mask':
+    case 'maskinv': { // سطوع الطبقة دي بيحدد فين الطبقات اللي تحتها تظهر
+      const inv = mode === 'maskinv';
+      for (let i = 0; i < n; i += 3) {
+        let v = s[i] > s[i + 1] ? s[i] : s[i + 1];
+        if (s[i + 2] > v) v = s[i + 2];
+        if (inv) v = 1 - v;
+        const k = 1 - o + o * v;
+        d[i] *= k; d[i + 1] *= k; d[i + 2] *= k;
+      }
+      break;
+    }
     default:
       for (let i = 0; i < n; i++) d[i] += (s[i] - d[i]) * o;
   }

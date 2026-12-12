@@ -60,6 +60,45 @@ function hueLut(st, sat) {
 }
 const hueIndex = (hue) => (Math.floor((hue - Math.floor(hue)) * HUE_N) % HUE_N) * 3;
 
+// ---------- باليتات الألوان ----------
+// كل باليتة دايرة ألوان: آخر لون بيرجع يتدرج لأول لون، علشان الحركة تفضل ناعمة
+export const PALETTES = {
+  rainbow: { name: 'قوس قزح', stops: null },
+  ocean: { name: 'محيط', stops: ['#001060', '#0060ff', '#00e0ff', '#00ffa0'] },
+  sunset: { name: 'غروب', stops: ['#ff0040', '#ff6a00', '#ffd000', '#ff00a0'] },
+  lava: { name: 'حمم', stops: ['#300000', '#ff0000', '#ff8000', '#ffe040', '#ff2000'] },
+  forest: { name: 'غابة', stops: ['#004010', '#20a000', '#a0ff00', '#006040'] },
+  neon: { name: 'نيون', stops: ['#ff00ff', '#00ffff', '#ff0080', '#8000ff'] },
+  ice: { name: 'ثلج', stops: ['#ffffff', '#80e0ff', '#0040ff', '#a0c0ff'] },
+  party: { name: 'حفلة', stops: ['#5500ab', '#b5004b', '#e81700', '#ab7700', '#abab00', '#dd2200', '#8f0071', '#0007f9'] },
+  warm: { name: 'دافي', stops: ['#ff3000', '#ffa040', '#ffe0a0', '#ff8000'] },
+  mono: { name: 'أبيض وأسود', stops: ['#000000', '#ffffff'] },
+};
+export const PALETTE_OPTIONS = Object.entries(PALETTES).map(([k, v]) => [k, v.name]);
+const PAL_PARAM = { k: 'pal', type: 'select', options: PALETTE_OPTIONS, d: 'rainbow', label: 'الباليتة' };
+
+const palCache = new Map();
+export function palLut(id) {
+  const pal = PALETTES[id] && PALETTES[id].stops ? id : 'rainbow';
+  if (pal === 'rainbow') return HUE_FULL;
+  let l = palCache.get(pal);
+  if (l) return l;
+  const stops = PALETTES[pal].stops.map(hex), n = stops.length;
+  l = new Float32Array(HUE_N * 3);
+  for (let i = 0; i < HUE_N; i++) {
+    const f = (i / HUE_N) * n, a = Math.floor(f), k = f - a;
+    const A = stops[a % n], B = stops[(a + 1) % n];
+    l[i * 3] = lerp(A[0], B[0], k); l[i * 3 + 1] = lerp(A[1], B[1], k); l[i * 3 + 2] = lerp(A[2], B[2], k);
+  }
+  palCache.set(pal, l);
+  return l;
+}
+// لون واحد من الباليتة (x: أي رقم، الدايرة بتتكرر كل 1)
+export function palColor(id, x) {
+  const l = palLut(id), j = hueIndex(x);
+  return [l[j], l[j + 1], l[j + 2]];
+}
+
 // موضع كل بكسل حسب الاتجاه (يتغير فقط لو الحجم أو الاتجاه اتغير)
 function posMap(st, dir, w, h) {
   const key = `${dir}|${w}|${h}`;
@@ -113,9 +152,10 @@ export const EFFECTS = {
       { k: 'scale', type: 'range', min: 0.1, max: 5, step: 0.1, d: 1, label: 'التكرار' },
       { k: 'sat', type: 'range', min: 0, max: 1, step: 0.01, d: 1, label: 'التشبّع' },
       { k: 'dir', type: 'select', options: DIRS, d: 'h', label: 'الاتجاه' },
+      PAL_PARAM,
     ],
     render(out, { w, h, t, p, st }) {
-      const lut = hueLut(st, p.sat), P = posMap(st, p.dir, w, h), off = -t * p.speed, sc = p.scale;
+      const lut = p.pal && p.pal !== 'rainbow' ? palLut(p.pal) : hueLut(st, p.sat), P = posMap(st, p.dir, w, h), off = -t * p.speed, sc = p.scale;
       for (let i = 0, n = w * h; i < n; i++) {
         const j = hueIndex(P[i] * sc + off), o = i * 3;
         out[o] = lut[j]; out[o + 1] = lut[j + 1]; out[o + 2] = lut[j + 2];
@@ -130,6 +170,7 @@ export const EFFECTS = {
       { k: 'scale', type: 'range', min: 0.2, max: 5, step: 0.1, d: 1.5, label: 'الحجم' },
       { k: 'hue', type: 'range', min: 0, max: 1, step: 0.01, d: 0, label: 'إزاحة اللون' },
       { k: 'range', type: 'range', min: 0.05, max: 1, step: 0.01, d: 1, label: 'مدى الألوان' },
+      PAL_PARAM,
     ],
     render(out, { w, h, t, p, st }) {
       const k = (p.scale * 6) / Math.max(w, h), tt = t * p.speed;
@@ -143,14 +184,14 @@ export const EFFECTS = {
       const { d, sx, sy } = st;
       for (let x = 0; x < w; x++) sx[x] = Math.sin(x * k + tt);
       for (let y = 0; y < h; y++) sy[y] = Math.sin((y * k + tt) / 2);
-      const hue = p.hue + 0.5 * p.range, rs = p.range / 8;
+      const hue = p.hue + 0.5 * p.range, rs = p.range / 8, L = palLut(p.pal);
       for (let y = 0; y < h; y++) {
         const Yt = y * k + tt, syv = sy[y];
         for (let x = 0; x < w; x++) {
           const i = y * w + x;
           const v = sx[x] + syv + Math.sin((x * k + Yt) / 2) + Math.sin(d[i] + tt);
           const j = hueIndex(hue + v * rs), o = i * 3;
-          out[o] = HUE_FULL[j]; out[o + 1] = HUE_FULL[j + 1]; out[o + 2] = HUE_FULL[j + 2];
+          out[o] = L[j]; out[o + 1] = L[j + 1]; out[o + 2] = L[j + 2];
         }
       }
     },
@@ -204,6 +245,7 @@ export const EFFECTS = {
       { k: 'count', type: 'range', min: 1, max: 8, step: 1, d: 3, label: 'العدد' },
       { k: 'width', type: 'range', min: 0.3, max: 10, step: 0.1, d: 2, label: 'السُمك' },
       { k: 'rainbow', type: 'bool', d: false, label: 'ألوان متغيرة' },
+      PAL_PARAM,
     ],
     render(out, { w, h, t, p, st }) {
       const cx = (w - 1) / 2, cy = (h - 1) / 2, maxR = Math.hypot(cx, cy) + p.width;
@@ -217,7 +259,7 @@ export const EFFECTS = {
       const R = new Float32Array(n), C = new Float32Array(n * 3);
       for (let q = 0; q < n; q++) {
         const ph = (t * p.speed + q / n) % 1, fade = 1 - ph;
-        const c = p.rainbow ? hsv(q / n + t * 0.1, 1, 1) : base;
+        const c = p.rainbow ? palColor(p.pal, q / n + t * 0.1) : base;
         R[q] = ph * maxR;
         C[q * 3] = c[0] * fade; C[q * 3 + 1] = c[1] * fade; C[q * 3 + 2] = c[2] * fade;
       }
@@ -269,16 +311,17 @@ export const EFFECTS = {
       { k: 'density', type: 'range', min: 0, max: 3, step: 0.01, d: 0.5, label: 'الكثافة' },
       { k: 'fade', type: 'range', min: 0.2, max: 10, step: 0.1, d: 2, label: 'سرعة الانطفاء' },
       { k: 'random', type: 'bool', d: false, label: 'ألوان عشوائية' },
+      PAL_PARAM,
     ],
     render(out, { w, h, dt, p, st }) {
       const n = w * h;
       if (!st.v || st.v.length !== n) { st.v = new Float32Array(n); st.c = new Float32Array(n * 3); }
-      const base = hex(p.color), decay = Math.exp(-p.fade * dt), chance = p.density * dt;
+      const base = hex(p.color), decay = Math.exp(-p.fade * dt), chance = p.density * dt, L = palLut(p.pal);
       for (let i = 0; i < n; i++) {
         st.v[i] *= decay;
         if (Math.random() < chance) {
           st.v[i] = 1;
-          if (p.random) { const j = hueIndex(Math.random()); st.c[i * 3] = HUE_FULL[j]; st.c[i * 3 + 1] = HUE_FULL[j + 1]; st.c[i * 3 + 2] = HUE_FULL[j + 2]; }
+          if (p.random) { const j = hueIndex(Math.random()); st.c[i * 3] = L[j]; st.c[i * 3 + 1] = L[j + 1]; st.c[i * 3 + 2] = L[j + 2]; }
           else { st.c[i * 3] = base[0]; st.c[i * 3 + 1] = base[1]; st.c[i * 3 + 2] = base[2]; }
         }
         const v = st.v[i];
@@ -338,7 +381,8 @@ export const EFFECTS = {
       { k: 'text', type: 'text', d: 'مرحبا LED', label: 'النص' },
       { k: 'color', type: 'color', d: '#ffd000', label: 'اللون' },
       { k: 'speed', type: 'range', min: -60, max: 60, step: 1, d: -15, label: 'السرعة (بكسل/ث)' },
-      { k: 'rainbow', type: 'bool', d: false, label: 'ألوان قوس قزح' },
+      { k: 'rainbow', type: 'bool', d: false, label: 'ألوان متغيرة' },
+      PAL_PARAM,
       { k: 'bitmap', type: 'hidden', d: null },
     ],
     render(out, { w, h, t, p, st }) {
@@ -356,7 +400,7 @@ export const EFFECTS = {
           if (tx < 0 || tx >= tw) continue;
           const a = data[sy * bm.w + Math.min(bm.w - 1, Math.floor(tx * k))] / 255;
           if (!a) continue;
-          const cc = p.rainbow ? hsv(x / w + t * 0.2, 1, 1) : c;
+          const cc = p.rainbow ? palColor(p.pal, x / w + t * 0.2) : c;
           set(out, y * w + x, cc[0] * a, cc[1] * a, cc[2] * a);
         }
       }
@@ -456,6 +500,7 @@ export const EFFECTS = {
       { k: 'order', type: 'select', options: [['seq', 'بالترتيب'], ['bounce', 'ذهاب وعودة'], ['random', 'عشوائي']], d: 'seq', label: 'الترتيب' },
       { k: 'decay', type: 'range', min: 0, max: 12, step: 0.1, d: 3, label: 'سرعة الانطفاء' },
       { k: 'rainbow', type: 'bool', d: false, label: 'ألوان متغيرة' },
+      PAL_PARAM,
     ],
     render(out, { w, h, p, beat }) {
       const B = beat || { pos: 0 }, n = Math.max(1, Math.round(p.count));
@@ -464,7 +509,7 @@ export const EFFECTS = {
       if (p.order === 'bounce') { const m = Math.max(1, 2 * n - 2); const q = cnt % m; idx = q < n ? q : m - q; }
       else if (p.order === 'random') idx = Math.floor(Math.abs(Math.sin(cnt * 12.9898) * 43758.5453) % n);
       else idx = cnt % n;
-      const c = p.rainbow ? hsv(cnt * 0.618, 1, 1) : hex(p.color);
+      const c = p.rainbow ? palColor(p.pal, cnt * 0.618) : hex(p.color);
       out.fill(0);
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
         const bar = Math.floor(((p.dir === 'v' ? y / h : x / w)) * n);
@@ -522,7 +567,39 @@ export function beatEnvelope(mode, beat) {
 
 export const BLENDS = [
   ['normal', 'عادي'], ['add', 'جمع'], ['max', 'الأفتح'], ['multiply', 'ضرب'], ['subtract', 'طرح'],
+  ['mask', 'قناع'], ['maskinv', 'قناع معكوس'],
 ];
+
+// أنواع الانتقال بين Deck A و Deck B
+export const TRANSITIONS = [
+  ['fade', 'ذوبان (Crossfade)'], ['wipe-r', 'مسح لليمين'], ['wipe-l', 'مسح لليسار'], ['wipe-d', 'مسح لتحت'], ['wipe-u', 'مسح لفوق'],
+  ['iris', 'دايرة من النص'], ['iris-in', 'دايرة للنص'], ['diamond', 'معيّن'], ['clock', 'عقارب الساعة'],
+  ['blinds', 'شرائح'], ['dissolve', 'نقط عشوائية'],
+];
+
+// خريطة لكل بكسل: إمتى (من 0 لـ 1) البكسل ده يقلب من A لـ B
+export function transitionMap(type, w, h) {
+  const m = new Float32Array(w * h);
+  const cx = (w - 1) / 2, cy = (h - 1) / 2, R = Math.max(1e-6, Math.hypot(cx, cy));
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let v;
+    switch (type) {
+      case 'wipe-r': v = x / Math.max(1, w - 1); break;
+      case 'wipe-l': v = 1 - x / Math.max(1, w - 1); break;
+      case 'wipe-d': v = y / Math.max(1, h - 1); break;
+      case 'wipe-u': v = 1 - y / Math.max(1, h - 1); break;
+      case 'iris': v = Math.hypot(x - cx, y - cy) / R; break;
+      case 'iris-in': v = 1 - Math.hypot(x - cx, y - cy) / R; break;
+      case 'diamond': v = (Math.abs(x - cx) + Math.abs(y - cy)) / Math.max(1e-6, cx + cy); break;
+      case 'clock': v = (Math.atan2(x - cx, cy - y) / TAU + 1) % 1; break;
+      case 'blinds': { const band = Math.max(2, Math.round(h / 6)); v = (y % band) / band; break; }
+      case 'dissolve': { const r = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453; v = r - Math.floor(r); break; }
+      default: v = 0;
+    }
+    m[y * w + x] = v;
+  }
+  return m;
+}
 
 export function defaultParams(effectId) {
   const fx = EFFECTS[effectId] || EFFECTS.solid;

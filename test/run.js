@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
-import { EFFECTS, defaultParams } from '../public/shared/effects.js';
+import { EFFECTS, defaultParams, PALETTES, palColor, palLut, transitionMap, TRANSITIONS } from '../public/shared/effects.js';
 import { createShow, applyAction } from '../public/shared/state.js';
 import { Mixer } from '../engine/mixer.js';
 import { buildPatch, fillDmx, segmentCoords } from '../engine/patch.js';
@@ -605,6 +605,92 @@ await test('USB-DMX patch: one universe per port, extra pixels dropped', () => {
   fillDmx(p, frame); // 200 بكسل × 3 = 600 > 512: الزيادة تتهمل من غير ما تكسر
   assert.equal(p.universes[0].data[509], 255);
   assert.equal(p.universes[0].data[510], 0);
+});
+
+await test('palettes: wrap smoothly and drive effects', () => {
+  for (const id of Object.keys(PALETTES)) {
+    const l = palLut(id);
+    assert.ok(l.every((v) => v >= 0 && v <= 1), id);
+  }
+  assert.deepEqual(palColor('ocean', 0).map((v) => Math.round(v * 255)), [0, 16, 96]);
+  assert.deepEqual(palColor('ocean', 1), palColor('ocean', 0)); // دايرة
+  assert.equal(palLut('missing'), palLut('rainbow'));
+  const show = createShow();
+  show.matrix = { w: 16, h: 4 };
+  show.decks.A.layers[0].params.pal = 'mono';
+  const out = new Mixer().render(show, 0.3, 0.025, null);
+  for (let i = 0; i < out.length; i += 3) assert.ok(Math.abs(out[i] - out[i + 1]) < 1e-6 && Math.abs(out[i] - out[i + 2]) < 1e-6);
+  // شو قديم من غير pal لسه بيشتغل بقوس قزح
+  delete show.decks.A.layers[0].params.pal;
+  const o2 = new Mixer().render(show, 0.3, 0.025, null);
+  assert.ok(o2.some((v, i) => i % 3 === 0 && Math.abs(v - o2[i + 1]) > 0.1));
+});
+
+await test('transitions: wipe reveals B from the left, fade unchanged', () => {
+  for (const [k] of TRANSITIONS) {
+    const m = transitionMap(k, 9, 5);
+    assert.ok(m.every((v) => v >= 0 && v <= 1.0001), k);
+  }
+  const show = createShow();
+  show.matrix = { w: 10, h: 2 };
+  show.decks.A.layers = [{ ...show.decks.A.layers[0], effect: 'solid', params: { color: '#ff0000' } }];
+  show.decks.B.layers = [{ ...show.decks.B.layers[0], effect: 'solid', params: { color: '#0000ff' } }];
+  show.transition = { type: 'wipe-r', soft: 0.05 };
+  show.crossfader = 0.5;
+  const mx = new Mixer();
+  let out = mx.render(show, 0, 0.025, null);
+  assert.equal(out[2], 1);              // أول بكسل على الشمال: B أزرق
+  assert.equal(out[9 * 3], 1);          // آخر بكسل: لسه A أحمر
+  show.crossfader = 1;
+  out = mx.render(show, 0, 0.025, null);
+  assert.equal(out[9 * 3 + 2], 1);
+  show.transition = { type: 'fade', soft: 0.2 };
+  show.crossfader = 0.25;
+  out = mx.render(show, 0, 0.025, null);
+  assert.ok(Math.abs(out[0] - 0.75) < 1e-6 && Math.abs(out[2] - 0.25) < 1e-6);
+  const s2 = createShow();
+  applyAction(s2, { type: 'setTransition', key: 'type', value: 'iris' });
+  applyAction(s2, { type: 'setTransition', key: 'type', value: 'bogus' });
+  applyAction(s2, { type: 'setTransition', key: 'soft', value: 5 });
+  assert.deepEqual(s2.transition, { type: 'iris', soft: 1 });
+});
+
+await test('mask blend shows lower layers only where the mask is lit', () => {
+  const show = createShow();
+  show.matrix = { w: 2, h: 1 };
+  const base = { ...show.decks.A.layers[0], effect: 'solid', params: { color: '#00ff00' }, id: 'b' };
+  const mask = { ...base, id: 'm', effect: 'gradient', params: { c1: '#000000', c2: '#ffffff', angle: 0, speed: 0 }, blend: 'mask' };
+  show.decks.A.layers = [base, mask];
+  const mx = new Mixer();
+  let out = mx.render(show, 0, 0.025, null);
+  assert.ok(out[1] < 0.5 && out[4] > 0.5, `${out[1]} ${out[4]}`); // يسار مظلم، يمين ظاهر
+  assert.equal(out[3], 0); // القناع نفسه مش بيضيف لون
+  mask.blend = 'maskinv';
+  out = mx.render(show, 0, 0.025, null);
+  assert.ok(out[1] > 0.5 && out[4] < 0.5);
+});
+
+await test('presets: save, apply, overwrite, remove, script guard', () => {
+  const s = createShow();
+  const l = s.decks.A.layers[0];
+  applyAction(s, { type: 'setParam', deck: 'A', id: l.id, key: 'speed', value: 1.7 });
+  applyAction(s, { type: 'savePreset', effect: 'rainbow', name: 'سريع', params: l.params });
+  applyAction(s, { type: 'setParam', deck: 'A', id: l.id, key: 'speed', value: 0 });
+  applyAction(s, { type: 'applyPreset', deck: 'A', id: l.id, index: 0 });
+  assert.equal(l.params.speed, 1.7);
+  applyAction(s, { type: 'savePreset', effect: 'rainbow', name: 'سريع', params: { ...l.params, speed: 2 } });
+  assert.equal(s.presets.rainbow.length, 1);
+  assert.equal(s.presets.rainbow[0].params.speed, 2);
+  applyAction(s, { type: 'savePreset', effect: 'nope', name: 'x', params: {} });
+  assert.equal(s.presets.nope, undefined);
+  applyAction(s, { type: 'removePreset', effect: 'rainbow', index: 0 });
+  assert.equal(s.presets.rainbow, undefined);
+  assert.ok(touchesScript(s, { type: 'savePreset', effect: 'script', params: {} }));
+  assert.ok(touchesScript(s, { type: 'replaceShow', show: { presets: { script: [] } } }));
+  const sl = { ...l, id: 'sc', effect: 'script' };
+  s.decks.B.layers.push(sl);
+  assert.ok(touchesScript(s, { type: 'applyPreset', deck: 'B', id: 'sc', index: 0 }));
+  assert.ok(!touchesScript(s, { type: 'applyPreset', deck: 'A', id: l.id, index: 0 }));
 });
 
 console.log(`\n${passed} اختبار ناجح`);

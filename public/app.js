@@ -1,5 +1,5 @@
 // واجهة التحكم
-import { EFFECTS, BLENDS, BEAT_MODES } from './shared/effects.js';
+import { EFFECTS, BLENDS, BEAT_MODES, TRANSITIONS } from './shared/effects.js';
 import { applyAction, VALUE_ACTIONS, PLACES, uid, createShow } from './shared/state.js';
 import { createVideoSource } from './video.js';
 import { createMidi, midiTargets, describe as describeMidi } from './midi.js';
@@ -129,6 +129,11 @@ function updateTop() {
   t('#btnFreeze', show.freeze);
   if (document.activeElement !== $('#master')) $('#master').value = show.master;
   if (document.activeElement !== $('#crossfader')) $('#crossfader').value = show.crossfader;
+  const tr = show.transition || { type: 'fade', soft: 0.2 };
+  if (!$('#trType').options.length) $('#trType').replaceChildren(...opts(TRANSITIONS, tr.type));
+  $('#trType').value = tr.type;
+  if (document.activeElement !== $('#trSoft')) $('#trSoft').value = tr.soft;
+  $('#trSoftBox').hidden = tr.type === 'fade';
   $('#matrixInfo').textContent = `${show.matrix.w} × ${show.matrix.h} بكسل`;
   document.querySelectorAll('.deck').forEach((d) => d.classList.toggle('editing', d.dataset.deck === ui.deck));
 }
@@ -159,6 +164,8 @@ $('#btnFreeze').onclick = () => act({ type: 'setGlobal', key: 'freeze', value: !
 $('#master').oninput = (e) => act({ type: 'setGlobal', key: 'master', value: +e.target.value });
 $('#crossfader').oninput = (e) => act({ type: 'setGlobal', key: 'crossfader', value: +e.target.value });
 $('#btnAutoFade').onclick = () => send({ type: 'cmd', cmd: 'autoFade', dur: +$('#fadeTime').value });
+$('#trType').onchange = (e) => act({ type: 'setTransition', key: 'type', value: e.target.value }, true);
+$('#trSoft').oninput = (e) => act({ type: 'setTransition', key: 'soft', value: +e.target.value });
 $('#btnCut').onclick = () => act({ type: 'setGlobal', key: 'crossfader', value: show.crossfader < 0.5 ? 1 : 0 });
 document.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = () => { ui.deck = b.dataset.edit; ui.tab = 'layers'; renderAll(); }));
 document.querySelectorAll('[data-copy]').forEach((b) => (b.onclick = () => {
@@ -212,12 +219,41 @@ function renderLayers() {
         h('button', { class: 'small del', title: 'حذف', onclick: () => act({ type: 'removeLayer', deck, id: l.id }) }, '✕'),
       ),
       h('div', { class: 'params' }, fx ? fx.params.map((d) => paramControl(deck, l, d)) : null),
+      presetRow(deck, l),
     ));
   });
   return h('div', {},
     head,
-    h('p', { class: 'hint' }, 'الطبقة الأعلى تُرسم فوق التي تحتها. استخدم "جمع" أو "الأفتح" لدمج مؤثرات خلفيتها سوداء (نص، نجوم، حلقات).'),
+    h('p', { class: 'hint' }, 'الطبقة الأعلى تُرسم فوق التي تحتها. استخدم "جمع" أو "الأفتح" لدمج مؤثرات خلفيتها سوداء (نص، نجوم، حلقات). ',
+      '"قناع": الطبقة نفسها مش بتظهر، لكن مكان النور فيها بيحدد فين الطبقات اللي تحتها تظهر (مثلاً نص فوق قوس قزح = نص ملوّن). "قناع معكوس" العكس.'),
     list,
+  );
+}
+
+// الإعدادات المحفوظة لكل مؤثر: تطبيق، حفظ الحالي، حذف
+const presetSel = new Map(); // آخر إعداد اتطبق على كل طبقة
+function presetRow(deck, l) {
+  const list = (show.presets && show.presets[l.effect]) || [];
+  const sel = presetSel.get(l.id);
+  const pick = h('select', { onchange: (e) => {
+    if (e.target.value === '') return;
+    presetSel.set(l.id, +e.target.value);
+    act({ type: 'applyPreset', deck, id: l.id, index: +e.target.value }, true);
+    toast(`تم تطبيق "${list[+e.target.value].name}"`);
+  } }, h('option', { value: '' }, list.length ? `اختار إعداد (${list.length})` : 'مفيش إعدادات محفوظة'), opts(list.map((p, i) => [i, p.name]), sel != null && sel < list.length ? sel : ''));
+  return h('div', { class: 'row presets' },
+    h('span', { class: 'muted' }, 'الإعدادات المحفوظة:'), pick,
+    h('button', { class: 'small', onclick: () => {
+      const name = prompt('اسم الإعداد:', `${EFFECTS[l.effect]?.name || ''} ${list.length + 1}`);
+      if (!name) return;
+      act({ type: 'savePreset', effect: l.effect, name: name.trim(), params: l.params }, true);
+      toast('تم الحفظ');
+    } }, '💾 حفظ الحالي'),
+    list.length ? h('button', { class: 'small del', onclick: () => {
+      const i = pick.value === '' ? -1 : +pick.value;
+      if (i < 0) return toast('اختار الإعداد اللي عايز تحذفه الأول');
+      if (confirm(`حذف "${list[i].name}"؟`)) presetSel.delete(l.id), act({ type: 'removePreset', effect: l.effect, index: i }, true);
+    } }, 'حذف') : null,
   );
 }
 

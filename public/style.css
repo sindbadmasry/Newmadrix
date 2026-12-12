@@ -143,3 +143,4 @@ canvas.waveform { height: 140px; margin-top: 8px; cursor: pointer; image-renderi
 .tl-time { font-size: 20px; font-variant-numeric: tabular-nums; direction: ltr; margin-inline-start: 12px; }
 .tl-transport { margin-top: 8px; }
 .tl-go { border-color: var(--a); }
+.presets { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
