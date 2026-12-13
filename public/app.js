@@ -2,6 +2,7 @@
 import { EFFECTS, BLENDS, BEAT_MODES, TRANSITIONS, SCRIPT_SAMPLE_EN } from './shared/effects.js';
 import { applyAction, VALUE_ACTIONS, PLACES, uid, createShow, newLayer } from './shared/state.js';
 import { createVideoSource, createEnginePlayer } from './video.js';
+import { REMOTE_HELP } from './shared/remote.js';
 import { createMidi, midiTargets, describe as describeMidi } from './midi.js';
 import { createPatchUI } from './patch-ui.js';
 import { createAudio } from './audio.js';
@@ -74,6 +75,8 @@ function connect() {
     else if (m.type === 'players') { setPlayers(m.n); if (ui.tab === 'layers') scheduleRender(); }
     else if (m.type === 'media') { ui.media = m.list; if (ui.tab === 'layers') scheduleRender(); }
     else if (m.type === 'videoRestart') enginePlayer.restart();
+    else if (m.type === 'tc') timeline.onEngineTc(m);
+    else if (m.type === 'oscStatus') { const el = $('#oscStatus'); if (el) el.textContent = m.error ? tr('خطأ: ') + m.error : m.on ? tr(`شغال على المنفذ ${m.port} · ${m.packets} رسالة`) : tr('مقفول'); }
   };
 }
 
@@ -655,6 +658,7 @@ function renderSettings() {
       h('p', { class: 'hint' }, 'العرض يُحفظ تلقائيًا على الجهاز اللي شغال عليه المحرّك.'),
     ),
     renderSecurity(),
+    renderRemote(),
     renderMidiSettings(),
     h('fieldset', {}, h('legend', {}, 'التحكم من كونسول إضاءة (Art-Net In)'),
       h('label', { class: 'param' }, h('span', {}, 'تفعيل'), h('input', { type: 'checkbox', checked: show.input.enabled, onchange: (e) => act({ type: 'setInput', key: 'enabled', value: e.target.checked }, true) })),
@@ -766,6 +770,24 @@ function renderSecurity() {
     ui.lan && ui.lan.length ? h('p', { class: 'hint' }, 'صفحة التحكم من الموبايل (افتحها من أي موبايل على نفس الشبكة): ', h('span', { dir: 'ltr', 'data-no-tr': '' }, ui.lan.join('  ·  '))) : null,
     h('p', { class: 'hint' }, h('a', { href: '/m', target: '_blank' }, '📱 جرّب صفحة الموبايل هنا')),
     h('p', { class: 'hint' }, 'الجهاز ده نفسه مش بيحتاج كلمة سر. كلمة السر بتتخزن مشفّرة، وتغييرها بيخرّج كل الأجهزة التانية.'),
+  );
+}
+
+function renderRemote() {
+  setTimeout(() => send({ type: 'cmd', cmd: 'oscStatus' }), 300);
+  const host = (ui.lan && ui.lan[0] ? ui.lan[0].replace(/\/m$/, '') : location.origin);
+  return h('fieldset', { style: 'grid-column:1/-1' }, h('legend', {}, '📡 التحكم عن بعد (OSC و HTTP)'),
+    h('div', { class: 'row' },
+      h('label', {}, h('input', { type: 'checkbox', checked: show.remote.osc, onchange: (e) => act({ type: 'setRemote', key: 'osc', value: e.target.checked }, true) }), ' استقبال OSC'),
+      h('label', {}, 'المنفذ (UDP) ', h('input', { type: 'number', min: 1, max: 65535, value: show.remote.oscPort, style: 'width:90px', onchange: (e) => act({ type: 'setRemote', key: 'oscPort', value: +e.target.value }, true) })),
+      h('span', { id: 'oscStatus', class: 'muted' }, '…'),
+    ),
+    h('p', { class: 'hint' }, 'OSC من غير كلمة سر: شغّله بس على شبكة موثوقة. كل العناوين بتبدأ بـ /am/ — مثلًا /am/place 3 أو /am/master 0.5. ',
+      'الـ HTTP API محمي بكلمة السر (للأجهزة التانية): ', h('span', { dir: 'ltr', 'data-no-tr': '' }, `${host}/api/do/place?value=3&fade=2`), ' · ',
+      h('span', { dir: 'ltr', 'data-no-tr': '' }, `${host}/api/status`)),
+    h('table', { class: 'remote-help' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'OSC: /am/… · HTTP: /api/do/…'), h('th', {}, ''))),
+      h('tbody', {}, REMOTE_HELP.map(([a, d]) => h('tr', {}, h('td', { dir: 'ltr' }, h('code', { 'data-no-tr': '' }, a)), h('td', {}, d))))),
   );
 }
 

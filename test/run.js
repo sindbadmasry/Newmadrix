@@ -1252,6 +1252,112 @@ await test('engine video: upload, list, range, player priority, delete', async (
   } finally { await app.close(); }
 });
 
+await test('LTC decode, OSC parse, Art-Net timecode parse', async () => {
+  const { ltcAudio, createLtcDecoder, encodeLtcBits, decodeLtcBits } = await import('../public/shared/ltc.js');
+  assert.deepEqual(decodeLtcBits(encodeLtcBits({ hours: 23, minutes: 59, seconds: 58, frames: 24 })), { hours: 23, minutes: 59, seconds: 58, frames: 24, drop: false });
+  for (const [fps, sr] of [[25, 48000], [30, 44100], [24, 48000]]) {
+    const got = [];
+    const d = createLtcDecoder(sr, (f) => got.push(f));
+    const a = ltcAudio({ start: 3723, fps, frames: 40, sampleRate: sr });
+    for (let i = 0; i < a.length; i++) a[i] = a[i] * 0.2 + Math.sin(i) * 0.005;
+    for (let i = 0; i < a.length; i += 333) d.push(a.subarray(i, i + 333));
+    assert.ok(got.length >= 38, `${fps}: ${got.length}`);
+    assert.equal(got.at(-1).fps, fps);
+    // آخر فريم في الإشارة مايكملش (محتاج تغيير الفريم اللي بعده)، فآخر وقت = فريم 38 + 1
+    assert.ok(Math.abs(got.at(-1).time - (3723 + 39 / fps)) < 1e-6, `${fps}: ${got.at(-1).time}`);
+  }
+  const { parseOsc, oscMessage } = await import('../engine/osc.js');
+  assert.deepEqual(parseOsc(oscMessage('/am/place', 3, 1.5)), [{ address: '/am/place', args: [3, 1.5] }]);
+  const m1 = oscMessage('/am/master', 0.25), m2 = oscMessage('/am/blackout', 'on');
+  const size = (b) => { const x = Buffer.alloc(4); x.writeInt32BE(b.length); return x; };
+  const bundle = Buffer.concat([Buffer.from('#bundle\0'), Buffer.alloc(8), size(m1), m1, size(m2), m2]);
+  assert.deepEqual(parseOsc(bundle), [{ address: '/am/master', args: [0.25] }, { address: '/am/blackout', args: ['on'] }]);
+  assert.deepEqual(parseOsc(Buffer.from('garbage')), []);
+  const { parseArtTimecode, artTimecodePacket } = await import('../engine/input.js');
+  const tc = parseArtTimecode(artTimecodePacket({ hours: 1, minutes: 2, seconds: 3, frames: 12, type: 1 }));
+  assert.equal(tc.fps, 25); assert.ok(Math.abs(tc.time - (3723 + 12 / 25)) < 1e-9);
+});
+
+await test('remote: OSC + HTTP API control the engine, CSRF and password guard', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'am-remote-'));
+  const s0 = createShow();
+  s0.storage[2] = { name: 'ثالث', layers: [{ id: 'q', effect: 'solid', params: { color: '#00ff00' }, opacity: 1, blend: 'normal', on: true }] };
+  const oscPort = 20000 + Math.floor(Math.random() * 20000);
+  s0.remote = { osc: true, oscPort };
+  fs.writeFileSync(path.join(dir, 'show.json'), JSON.stringify(s0));
+  let remote = false;
+  const app = await start({ port: 0, host: '127.0.0.1', showFile: path.join(dir, 'show.json'), isLocal: () => !remote, log: () => {} });
+  const base = `http://127.0.0.1:${app.port}`;
+  const status = async () => (await fetch(`${base}/api/status`)).json();
+  try {
+    const { oscMessage } = await import('../engine/osc.js');
+    const sock = dgram.createSocket('udp4');
+    const osc = (...a) => new Promise((r) => sock.send(oscMessage(...a), oscPort, '127.0.0.1', r));
+    await osc('/am/master', 0.25); await osc('/am/blackout', 1); await osc('/am/place', 3, 0);
+    await new Promise((r) => setTimeout(r, 200));
+    let st = await status();
+    assert.equal(st.master, 0.25); assert.equal(st.blackout, true); assert.equal(st.crossfader, 1);
+    assert.deepEqual(st.places, [{ n: 3, name: 'ثالث' }]);
+    await osc('/am/place/3', 0); // سيبان الزرار: ولا حاجة
+    await osc('/am/blackout', 0); await osc('/am/unknown', 1);
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal((await status()).crossfader, 1);
+    assert.equal((await status()).blackout, false);
+    sock.close();
+    // HTTP
+    let r = await fetch(`${base}/api/do/master?value=0.75`, { method: 'POST' });
+    assert.equal(r.status, 200);
+    assert.equal((await status()).master, 0.75);
+    assert.equal((await fetch(`${base}/api/do/nothing`)).status, 404);
+    r = await fetch(`${base}/api/do/blackout?value=1`, { headers: { 'sec-fetch-site': 'cross-site' } });
+    assert.equal(r.status, 403);
+    r = await fetch(`${base}/api/do/blackout?value=1`, { headers: { origin: 'http://evil.example' } });
+    assert.equal(r.status, 403);
+    assert.equal((await status()).blackout, false);
+    // كلمة سر: جهاز تاني لازم توكن
+    const ws = new WebSocket(`ws://127.0.0.1:${app.port}`); await new Promise((res) => ws.once('open', res));
+    ws.send(JSON.stringify({ type: 'cmd', cmd: 'setPassword', password: 'abcd' }));
+    await new Promise((res) => setTimeout(res, 150)); ws.close();
+    remote = true;
+    assert.equal((await fetch(`${base}/api/do/freeze?value=1`)).status, 401);
+    const w2 = new WebSocket(`ws://127.0.0.1:${app.port}`);
+    const tok = await new Promise((res) => { w2.on('message', (d, bin) => { if (bin) return; const m = JSON.parse(d); if (m.type === 'auth') w2.send(JSON.stringify({ type: 'login', password: 'abcd' })); if (m.type === 'token') res(m.token); }); });
+    w2.close();
+    r = await fetch(`${base}/api/do/freeze?value=1`, { headers: { authorization: `Bearer ${tok}` } });
+    assert.equal(r.status, 200);
+    remote = false;
+    assert.equal((await status()).freeze, true);
+  } finally { await app.close(); }
+});
+
+await test('timeline chases Art-Net timecode in the engine (no UI needed)', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'am-tc-'));
+  const s0 = createShow();
+  s0.storage[0] = { name: 'a', layers: [{ id: 'a', effect: 'solid', params: { color: '#ff0000' }, opacity: 1, blend: 'normal', on: true }] };
+  s0.storage[1] = { name: 'b', layers: [{ id: 'b', effect: 'solid', params: { color: '#0000ff' }, opacity: 1, blend: 'normal', on: true }] };
+  s0.timeline = { source: 'artnet', offset: 3600, events: [{ id: 'e1', t: 1, place: 0, fade: 0 }, { id: 'e2', t: 2, place: 1, fade: 0 }], song: '' };
+  fs.writeFileSync(path.join(dir, 'show.json'), JSON.stringify(s0));
+  const app = await start({ port: 0, host: '127.0.0.1', showFile: path.join(dir, 'show.json'), log: () => {} });
+  const ws = new WebSocket(`ws://127.0.0.1:${app.port}`);
+  const msgs = []; ws.on('message', (d, bin) => { if (!bin) msgs.push(JSON.parse(d)); });
+  await new Promise((r) => ws.once('open', r));
+  const { artTimecodePacket } = await import('../engine/input.js');
+  const sock = dgram.createSocket('udp4');
+  try {
+    // ساعة 1:00:00.0 → 1:00:02.4 بخطوات فريم (25 فريم/ث)
+    for (let f = 0; f <= 60; f++) {
+      const sec = Math.floor(f / 25);
+      await new Promise((r) => sock.send(artTimecodePacket({ hours: 1, minutes: 0, seconds: sec, frames: f % 25, type: 1 }), 6454, '127.0.0.1', r));
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    await new Promise((r) => setTimeout(r, 100));
+    const loads = msgs.filter((m) => m.type === 'action' && m.action.type === 'loadPlace').map((m) => m.action.place);
+    assert.deepEqual(loads, [0, 1]);
+    const tcs = msgs.filter((m) => m.type === 'tc');
+    assert.ok(tcs.some((m) => m.running && m.src === 'artnet' && m.pos > 2));
+  } finally { sock.close(); ws.close(); await app.close(); }
+});
+
 console.log(`\n${passed} اختبار ناجح`);
 // لو فيه حاجة لسه مفتوحة (منفذ أو مؤقت) ما تمنعش البرنامج إنه يخلص
 setTimeout(() => process.exit(process.exitCode ?? 0), 500).unref();

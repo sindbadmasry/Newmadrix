@@ -19,6 +19,7 @@ function universeLabel(x) {
   return `${x.protocol === 'sacn' ? 'sACN' : 'Art-Net'} ${x.universe} → ${x.ip || 'Multicast'}`;
 }
 import { ArtnetInput } from './engine/input.js';
+import { OscServer } from './engine/osc.js';
 import { touchesScript } from './engine/script.js';
 import { renderTest, TEST_MODES } from './engine/testpattern.js';
 import { discover } from './engine/discovery.js';
@@ -168,10 +169,89 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
     const d = clock(); schedMinute = `${d.toDateString()} ${d.getHours()}:${d.getMinutes()}`;
   }
 
+  // ---------- Timecode خارجي (MTC / LTC من الواجهة، Art-Net Timecode، OSC) ----------
+  // المحرّك نفسه بيشغّل أحداث التايم لاين، فالتزامن شغال حتى من غير واجهة
+  const tc = { time: 0, at: -1e9, rate: 0, src: '', last: -1, lastSent: 0 };
+  const tcRunning = () => now() - tc.at < 0.35;
+  const tcPos = () => Math.max(0, tc.time - (Number(show.timeline.offset) || 0) + (tcRunning() ? now() - tc.at : 0));
+  function onTimecode(src, time, rate) {
+    if (show.timeline.source !== src || !Number.isFinite(time)) return;
+    tc.time = time; tc.at = now(); tc.rate = rate || 0; tc.src = src;
+  }
+  function chaseTimecode(t) {
+    if (show.timeline.source === 'song') { tc.last = -1; return; }
+    const run = tcRunning(), pos = tcPos();
+    if (run) {
+      const events = show.timeline.events;
+      if (tc.last < 0 || pos < tc.last - 0.05 || pos - tc.last > 1) {
+        // قفزة (أو أول ما الـ Timecode يبدأ): آخر حدث قبل المكان الجديد فورًا
+        const prev = events.filter((e) => e.t <= pos).sort((a, b) => a.t - b.t).pop();
+        if (prev) { cue.active = false; goPlace(prev.place | 0, 0); }
+      } else {
+        for (const e of [...events].sort((a, b) => a.t - b.t)) if (e.t > tc.last && e.t <= pos) { cue.active = false; goPlace(e.place | 0, Number(e.fade) || 0); }
+      }
+      tc.last = pos;
+    } else tc.last = -1;
+    if (t - tc.lastSent > 0.1) { tc.lastSent = t; broadcast({ type: 'tc', pos, running: run, rate: tc.rate, src: show.timeline.source }); }
+  }
+
+  // ---------- التحكم عن بعد (OSC و HTTP) ----------
+  // بيرجع true لو الأمر اتفهم
+  function control(cmd, args = []) {
+    const n = (i, d = 0) => (Number.isFinite(Number(args[i])) ? Number(args[i]) : d);
+    const on = (i) => (args.length ? n(i) >= 0.5 : true);
+    const clamp = (v) => Math.max(0, Math.min(1, v));
+    const parts = cmd.split('/').filter(Boolean);
+    if (auth.locked) return false;
+    switch (parts[0]) {
+      case 'master': show.master = clamp(n(0, show.master)); broadcastValue('master', show.master); return true;
+      case 'crossfader': fade = null; show.crossfader = clamp(n(0, show.crossfader)); broadcastValue('crossfader', show.crossfader); return true;
+      case 'blackout': case 'freeze': show[parts[0]] = on(0); broadcastValue(parts[0], show[parts[0]]); return true;
+      case 'output': engineAction({ type: 'setOutput', key: 'enabled', value: on(0) }); return true;
+      case 'place': {
+        // /place 3 [fade]  أو  /place/3 (زرار: بيشتغل لما القيمة 1)
+        if (parts[1]) { if (args.length && n(0) < 0.5) return true; cue.active = false; goPlace(Number(parts[1]) - 1, n(0) > 1 ? n(0) : 0); return true; }
+        cue.active = false; goPlace(n(0) - 1, args.length > 1 ? n(1) : 0); return true;
+      }
+      case 'autofade': // القيمة = زمن الانتقال؛ صفر = سيبان الزرار
+        if (args.length && n(0) <= 0) return true;
+        startFade(show.crossfader < 0.5 ? 1 : 0, args.length ? n(0) : 2); return true;
+      case 'cue':
+        if (args.length && n(0) < 0.5) return true;
+        if (parts[1] === 'go') { cue.active = true; cueStart(cue.index < 0 ? 0 : cue.index + 1); return true; }
+        if (parts[1] === 'stop') { cue.active = false; return true; }
+        return false;
+      case 'tap': if (args.length && n(0) < 0.5) return true; beat.tap(now()); return true;
+      case 'bpm': beat.setBpm(n(0, beat.bpm)); beat.mode = 'manual'; return true;
+      case 'zone': {
+        const z = show.zones[(Number(parts[1]) || 0) - 1];
+        if (!z || parts[2] !== 'place') return false;
+        engineAction({ type: 'setZone', id: z.id, key: 'place', value: n(0) >= 1 ? n(0) - 1 : -1 }); return true;
+      }
+      case 'layer': {
+        const deck = show.decks[parts[1] === 'B' || parts[1] === 'b' ? 'B' : 'A'];
+        const l = deck && deck.layers[(Number(parts[2]) || 0) - 1];
+        if (!l) return false;
+        if (parts[3] === 'opacity') { engineAction({ type: 'setLayer', deck: parts[1] === 'B' || parts[1] === 'b' ? 'B' : 'A', id: l.id, key: 'opacity', value: clamp(n(0, l.opacity)) }); return true; }
+        if (parts[3] === 'on') { engineAction({ type: 'setLayer', deck: parts[1] === 'B' || parts[1] === 'b' ? 'B' : 'A', id: l.id, key: 'on', value: on(0) }); return true; }
+        return false;
+      }
+      case 'tc': onTimecode('osc', n(0), 0); return true;
+    }
+    return false;
+  }
+  const osc = new OscServer(({ address, args }) => {
+    if (!address.startsWith('/am/')) return;
+    control(address.slice(4), args);
+  });
+  const syncOsc = () => osc.setPort(!!show.remote.osc, show.remote.oscPort);
+  syncOsc();
+
   // ---------- التحكم من كونسول إضاءة (Art-Net In) ----------
   const dmxIn = { last: [], fadeTime: 2 };
   const artIn = new ArtnetInput({
     onPollReply: (m) => { for (const fn of pollListeners) fn(m); },
+    onTimecode: (x) => onTimecode('artnet', x.time, x.fps),
     isOwn: (r) => {
       try { return r.port === output.sock.address().port; } catch { return false; }
     },
@@ -192,7 +272,8 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
       dmxIn.last = v;
     },
   });
-  artIn.setEnabled(show.input.enabled);
+  const syncArtIn = () => artIn.setEnabled(show.input.enabled || show.timeline.source === 'artnet');
+  syncArtIn();
 
   function broadcastValue(key, value) {
     broadcast({ type: 'action', action: { type: 'setGlobal', key, value } });
@@ -213,6 +294,7 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
     }
     beat.advance(dt);
     checkSchedule();
+    chaseTimecode(t);
     if (cue.active && (show.cueUnit === 'beats' ? beat.pos >= cue.nextBeat : t >= cue.nextAt)) cueStart(cue.index + 1);
 
     let frame = mixer.render(show, t, dt, audio, inputs, beat.state);
@@ -283,6 +365,29 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
       return res.end(JSON.stringify(show, null, 1));
     }
     const allowed = () => !auth.enabled || isLocal(req.socket.remoteAddress) || auth.hasToken(new URL(req.url, 'http://x').searchParams.get('token'));
+    if (url === '/api/status' || url.startsWith('/api/do/')) {
+      // HTTP API: للـ Stream Deck وأنظمة التحكم. من متصفح لموقع تاني ممنوع (حماية من CSRF)
+      const site = req.headers['sec-fetch-site'];
+      const origin = req.headers.origin;
+      if ((site && !['same-origin', 'none'].includes(site)) || (origin && origin !== `http://${req.headers.host}`)) { res.writeHead(403); return res.end('cross-site'); }
+      const tok = new URL(req.url, 'http://x').searchParams.get('token') || (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+      if (auth.enabled && !isLocal(req.socket.remoteAddress) && !auth.hasToken(tok)) { res.writeHead(401); return res.end('password required'); }
+      res.setHeader('content-type', 'application/json');
+      if (url === '/api/status') {
+        return res.end(JSON.stringify({
+          master: show.master, blackout: show.blackout, freeze: show.freeze, crossfader: show.crossfader, output: show.output.enabled,
+          locked: auth.locked, bpm: Math.round(beat.bpm * 10) / 10, fps: stats.fps, cue: { active: cue.active, index: cue.index },
+          places: show.storage.map((p, i) => (p ? { n: i + 1, name: p.name } : null)).filter(Boolean),
+          zones: show.zones.map((z, i) => ({ n: i + 1, name: z.name, place: z.place + 1 })),
+          timecode: { source: show.timeline.source, running: tcRunning(), pos: tcPos() },
+        }));
+      }
+      const q = new URL(req.url, 'http://x').searchParams;
+      const args = ['value', 'fade'].filter((k) => q.has(k)).map((k) => Number(q.get(k)));
+      const ok = control(url.slice(8), args);
+      res.writeHead(ok ? 200 : auth.locked ? 423 : 404);
+      return res.end(JSON.stringify({ ok }));
+    }
     if (url === '/api/media') {
       if (!allowed()) { res.writeHead(401); return res.end('password required'); }
       if (req.method === 'GET') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(listMedia())); }
@@ -407,7 +512,8 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
         show = applyAction(show, a);
         if (PATCH_ACTIONS.has(a.type)) patch = buildPatch(show);
         if (a.type === 'setGlobal' && a.key === 'crossfader') fade = null;
-        if (a.type === 'replaceShow' || a.type === 'setInput') { artIn.setEnabled(show.input.enabled); dmxIn.last = []; }
+        if (a.type === 'replaceShow' || a.type === 'setInput' || a.type === 'setTimeline') { syncArtIn(); if (a.type !== 'setTimeline') dmxIn.last = []; }
+        if (a.type === 'replaceShow' || a.type === 'setRemote') syncOsc();
         if (a.type === 'replaceShow') { for (const c of wss.clients) if (c.authed && c.readyState === 1) sendState(c); }
         else broadcast({ type: 'action', action: a }, ws); // المرسِل طبّقه محليًا بالفعل
         scheduleSave();
@@ -429,6 +535,8 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
           if (name) fs.rm(path.join(mediaDir, name), { force: true }, () => broadcast({ type: 'media', list: listMedia() }));
           if (name && show.video.file === name) { const a = { type: 'setVideo', video: { file: '' } }; show = applyAction(show, a); broadcast({ type: 'action', action: a }); scheduleSave(); }
         }
+        if (m.cmd === 'tc' && ['mtc', 'ltc'].includes(m.src)) onTimecode(m.src, Number(m.time), Number(m.rate) || 0);
+        if (m.cmd === 'oscStatus') ws.send(JSON.stringify({ type: 'oscStatus', on: !!osc.sock, port: osc.port, error: osc.error, packets: osc.packets }));
         if (m.cmd === 'videoRestart') broadcast({ type: 'videoRestart' });
         if (m.cmd === 'autoFade') startFade(show.crossfader < 0.5 ? 1 : 0, Number(m.dur) || 0);
         if (m.cmd === 'goPlace') goPlace(m.place | 0, Number(m.dur) || 0);
@@ -486,6 +594,7 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
           running = false;
           saveNow();
           artIn.close();
+          osc.close();
           output.close();
           for (const c of wss.clients) c.terminate();
           return new Promise((r) => server.close(() => r()));

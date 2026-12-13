@@ -442,6 +442,24 @@ const EN = {
   'المصدر اليدوي مشترك بين كل طبقات الفيديو، ويُشغَّل من هذه النافذة (لازم تفضل مفتوحة).': 'The manual source is shared by all video layers and runs from this window (keep it open).',
   'بيشتغل من المشغّل المخفي في البرنامج، حتى لو قفلت الواجهة. الكاميرا أو الملف اليدوي ليهم الأولوية لو اشتغلوا.': 'Played by the hidden player inside the app, even with the UI closed. A camera or manual file takes priority while running.',
   'مفيش مشغّل مخفي: الواجهة دي هي اللي بتشغّله دلوقتي. افتح صفحة /player على جهاز المحرّك أو استخدم نسخة سطح المكتب علشان يشتغل من غير واجهة.': 'No hidden player: this UI is playing it right now. Open the /player page on the engine computer, or use the desktop app, to play it without a UI.',
+  // Timecode والتحكم عن بعد
+  'LTC (صوت SMPTE)': 'LTC (SMPTE audio)', 'OSC (/am/tc)': 'OSC (/am/tc)', 'التزامن مع Timecode خارجي': 'Following external timecode',
+  '🎙 بدء استقبال LTC': '🎙 Start LTC input', '🎙 إيقاف استقبال LTC': '🎙 Stop LTC input', 'تعذّر فتح مدخل الصوت لـ LTC': 'Could not open the audio input for LTC',
+  'الـ Timecode شغال${x} — المحرّك بيشغّل الأحداث': 'Timecode running${1} — the engine fires the events',
+  ' (${r} إطار/ث)': ' (${1} fps)', 'الـ Timecode شغال — المحرّك بيشغّل الأحداث': 'Timecode running — the engine fires the events',
+  'وصّل خرج الـ LTC لمدخل الصوت (Line in) واضغط "بدء استقبال"، والصفحة دي لازم تفضل مفتوحة': 'Connect the LTC output to an audio input (line in) and press "Start". Keep this page open.',
+  'في انتظار Art-Net Timecode على المنفذ 6454 — المحرّك بيستقبله بنفسه حتى لو الواجهة مقفولة': 'Waiting for Art-Net Timecode on port 6454. The engine receives it itself, even with the UI closed.',
+  'ابعت /am/tc <ثواني> على منفذ OSC (فعّله من الإعدادات)': 'Send /am/tc <seconds> to the OSC port (enable it in Settings)',
+  '📡 التحكم عن بعد (OSC و HTTP)': '📡 Remote control (OSC & HTTP)', ' استقبال OSC': ' Receive OSC', 'المنفذ (UDP) ': 'Port (UDP) ',
+  'خطأ: ': 'Error: ', 'شغال على المنفذ ${p} · ${n} رسالة': 'Listening on port ${1} · ${2} messages', 'مقفول': 'Off',
+  'OSC من غير كلمة سر: شغّله بس على شبكة موثوقة. كل العناوين بتبدأ بـ /am/ — مثلًا /am/place 3 أو /am/master 0.5. ': 'OSC has no password: only enable it on a trusted network. All addresses start with /am/, e.g. /am/place 3 or /am/master 0.5. ',
+  'الـ HTTP API محمي بكلمة السر (للأجهزة التانية): ': 'The HTTP API uses the password (for other devices): ',
+  'OSC: /am/… · HTTP: /api/do/…': 'OSC: /am/… · HTTP: /api/do/…',
+  'تشغيل مشهد من البنك (1..48)': 'Play a scene from the bank (1..48)', 'تشغيل مشهد (زرار)': 'Play a scene (button)',
+  'انتقال تلقائي للـ Deck التاني': 'Auto fade to the other deck', 'قائمة التشغيل': 'Cue list', 'الإيقاع': 'Tempo',
+  'مشهد منطقة رقم N (0 = إطفاء)': 'Scene of zone N (0 = off)', 'شفافية طبقة (A أو B، رقم الطبقة من 1)': 'Layer opacity (A or B, layer number from 1)',
+  'تشغيل/إطفاء طبقة': 'Layer on/off', 'وقت Timecode للتايم لاين (OSC بس)': 'Timecode time for the timeline (OSC only)',
+  'كلمة سر': 'Password', 'حفظ': 'Save', 'tc ثواني': 'tc seconds', 'autofade [ث]': 'autofade [s]', 'الإرسال للشاشات': 'Output to screens', 'تجميد': 'Freeze',
 };
 
 // كلمات بتتغير جوه أي نص (أسماء افتراضية وفواصل عربية)

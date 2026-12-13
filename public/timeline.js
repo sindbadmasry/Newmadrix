@@ -1,5 +1,9 @@
-// التايم لاين: برمجة عرض على أغنية أو على Timecode خارجي (MTC)
+// التايم لاين: برمجة عرض على أغنية أو على Timecode خارجي (MTC / LTC / Art-Net / OSC)
 // كل حدث = تشغيل مشهد من البنك في وقت محدد بزمن انتقال
+// مع الأغنية الواجهة هي اللي بتشغّل الأحداث؛ مع الـ Timecode المحرّك نفسه بيشغّلها
+import { createLtcDecoder } from './shared/ltc.js';
+
+const TC_SOURCES = [['song', 'الأغنية'], ['mtc', 'MIDI Timecode (MTC)'], ['ltc', 'LTC (صوت SMPTE)'], ['artnet', 'Art-Net Timecode'], ['osc', 'OSC (/am/tc)']];
 
 const fmtTime = (t) => {
   t = Math.max(0, t || 0);
@@ -28,6 +32,8 @@ export function createTimeline(app) {
     el: null, name: '', peaks: null, duration: 0,
     recording: false, lastPos: 0, playing: false,
     mtc: { time: 0, at: 0, rate: 0 },
+    eng: { pos: 0, at: 0, running: false, rate: 0 }, // آخر وقت من المحرّك
+    ltc: null, ltcLast: null, tcSent: 0,
     canvas: null, timeEl: null, sel: null,
   };
   const tl = () => app.show.timeline;
@@ -67,13 +73,15 @@ export function createTimeline(app) {
   }).catch(() => {});
 
   // ---------- التشغيل ----------
-  const source = () => (tl().source === 'mtc' ? 'mtc' : 'song');
+  const source = () => (TC_SOURCES.some(([k]) => k === tl().source) ? tl().source : 'song');
+  const external = () => source() !== 'song';
+  st.engRunning = () => st.eng.running && performance.now() - st.eng.at < 400;
   function position() {
-    if (source() === 'mtc') return Math.max(0, st.mtc.time - (Number(tl().offset) || 0) + (st.mtcRunning() ? (performance.now() - st.mtc.at) / 1000 : 0));
+    if (external()) return st.eng.pos + (st.engRunning() ? (performance.now() - st.eng.at) / 1000 : 0);
     return st.el ? st.el.currentTime : 0;
   }
-  st.mtcRunning = () => performance.now() - st.mtc.at < 300;
-  const running = () => (source() === 'mtc' ? st.mtcRunning() : st.playing);
+  st.mtcRunning = () => st.engRunning();
+  const running = () => (external() ? st.engRunning() : st.playing);
 
   function fire(e, fade) {
     app.send({ type: 'cmd', cmd: 'goPlace', place: e.place, dur: fade ?? e.fade });
@@ -83,7 +91,7 @@ export function createTimeline(app) {
     requestAnimationFrame(loop);
     if (!app.show) return;
     const pos = position();
-    if (running()) {
+    if (running() && !external()) { // الـ Timecode الخارجي المحرّك بيشغّل أحداثه بنفسه
       const events = tl().events;
       if (pos < st.lastPos - 0.05 || pos - st.lastPos > 1) {
         // قفزة (تقديم أو ترجيع): نطبّق آخر حدث قبل المكان الجديد فورًا
@@ -121,7 +129,7 @@ export function createTimeline(app) {
       ctx.fillRect(0, 0, X(pos), H);
     } else {
       ctx.fillStyle = '#8a93a6'; ctx.font = `${13 * dpr}px sans-serif`; ctx.textAlign = 'center';
-      ctx.fillText(source() === 'mtc' ? 'التزامن مع MTC — في انتظار Timecode' : 'حمّل أغنية لعرض الموجة', W / 2, H / 2);
+      ctx.fillText(external() ? 'التزامن مع Timecode خارجي' : 'حمّل أغنية لعرض الموجة', W / 2, H / 2);
       ctx.textAlign = 'start';
     }
     // الأحداث
@@ -139,9 +147,45 @@ export function createTimeline(app) {
     ctx.fillRect(X(pos) - dpr, 0, 2 * dpr, H);
   }
 
-  // ---------- MTC ----------
+  // ---------- Timecode ----------
+  // MTC و LTC بيتفكوا هنا وبيتبعتوا للمحرّك (كل 40ms بالكتير)
+  function forward(src, seconds, rate) {
+    if (source() !== src) return;
+    const t = performance.now();
+    if (t - st.tcSent < 40) return;
+    st.tcSent = t;
+    app.send({ type: 'cmd', cmd: 'tc', src, time: seconds, rate });
+  }
   function onTimecode(seconds, rate) {
     st.mtc = { time: seconds, at: performance.now(), rate };
+    forward('mtc', seconds, rate);
+  }
+  function onEngineTc(m) {
+    const was = st.engRunning();
+    st.eng = { pos: m.pos, at: performance.now(), running: m.running, rate: m.rate };
+    if (was !== st.engRunning() && app.ui.tab === 'timeline') app.rerender();
+  }
+  async function startLtc() {
+    if (st.ltc) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      const ac = new AudioContext();
+      const srcNode = ac.createMediaStreamSource(stream);
+      const dec = createLtcDecoder(ac.sampleRate, (f) => { st.ltcLast = f; forward('ltc', f.time, f.fps); });
+      const proc = ac.createScriptProcessor(2048, 1, 1);
+      proc.onaudioprocess = (e) => dec.push(e.inputBuffer.getChannelData(0));
+      const mute = ac.createGain(); mute.gain.value = 0;
+      srcNode.connect(proc); proc.connect(mute); mute.connect(ac.destination);
+      st.ltc = { stream, ac };
+    } catch (e) { app.toast('تعذّر فتح مدخل الصوت لـ LTC'); }
+    app.rerender();
+  }
+  function stopLtc() {
+    if (!st.ltc) return;
+    st.ltc.stream.getTracks().forEach((t) => t.stop());
+    st.ltc.ac.close().catch(() => {});
+    st.ltc = null;
+    app.rerender();
   }
 
   // ---------- التسجيل والأحداث ----------
@@ -159,7 +203,8 @@ export function createTimeline(app) {
     const show = app.show, T = tl();
     const places = show.storage.map((p, i) => [i, p ? `${i + 1}. ${p.name}` : `${i + 1}. (فارغ)`]);
     const filled = show.storage.map((p, i) => (p ? i : -1)).filter((i) => i >= 0);
-    const isMtc = source() === 'mtc';
+    const isMtc = external(), src = source();
+    if (src !== 'ltc' && st.ltc) stopLtc();
 
     const file = h('input', { type: 'file', accept: 'audio/*', hidden: true, onchange: (e) => {
       const f = e.target.files[0]; if (f) loadSong(f, f.name);
@@ -185,11 +230,20 @@ export function createTimeline(app) {
       h('div', { class: 'row' },
         h('label', {}, 'المصدر ', h('select', { onchange: (e) => {
           app.act({ type: 'setTimeline', key: 'source', value: e.target.value }, true);
-          if (e.target.value === 'mtc') { app.midi.enable(); st.el && st.el.pause(); }
-        } }, opts([['song', 'الأغنية'], ['mtc', 'MIDI Timecode (MTC)']], T.source))),
+          if (e.target.value === 'mtc') app.midi.enable();
+          if (e.target.value !== 'song') st.el && st.el.pause();
+        } }, opts(TC_SOURCES, src))),
         isMtc
           ? [h('label', {}, 'إزاحة (ثانية) ', h('input', { type: 'number', step: 0.01, value: T.offset, onchange: (e) => app.act({ type: 'setTimeline', key: 'offset', value: +e.target.value }) })),
-            h('span', { class: 'muted' }, st.mtcRunning() ? `MTC يعمل (${st.mtc.rate} إطار/ث)` : 'لا يوجد MTC — شغّل برنامج الصوت وفعّل إرسال MTC')]
+            src === 'ltc' && (st.ltc
+              ? h('button', { class: 'toggle on', onclick: stopLtc }, '🎙 إيقاف استقبال LTC')
+              : h('button', { class: 'primary', onclick: startLtc }, '🎙 بدء استقبال LTC')),
+            h('span', { class: 'muted' }, st.engRunning()
+              ? `الـ Timecode شغال${st.eng.rate ? ` (${st.eng.rate} إطار/ث)` : ''} — المحرّك بيشغّل الأحداث`
+              : { mtc: 'لا يوجد MTC — شغّل برنامج الصوت وفعّل إرسال MTC',
+                ltc: 'وصّل خرج الـ LTC لمدخل الصوت (Line in) واضغط "بدء استقبال"، والصفحة دي لازم تفضل مفتوحة',
+                artnet: 'في انتظار Art-Net Timecode على المنفذ 6454 — المحرّك بيستقبله بنفسه حتى لو الواجهة مقفولة',
+                osc: 'ابعت /am/tc <ثواني> على منفذ OSC (فعّله من الإعدادات)' }[src])]
           : [h('button', { onclick: () => file.click() }, '📂 تحميل أغنية'), file,
             h('span', { class: 'muted' }, st.name || (T.song ? `آخر أغنية: ${T.song} (حمّلها مرة أخرى)` : 'لا توجد أغنية'))],
       ),
@@ -220,5 +274,5 @@ export function createTimeline(app) {
     );
   }
 
-  return { render, onTimecode, get recording() { return st.recording; } };
+  return { render, onTimecode, onEngineTc, get recording() { return st.recording; } };
 }

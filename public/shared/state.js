@@ -52,6 +52,7 @@ export function createShow() {
     schedule: [], // جدول المواعيد: شوف shared/schedule.js
     zones: [], // مناطق منفصلة: كل منطقة جزء من الشاشة بيعرض مشهد من البنك لوحده
     video: { file: '', on: true, loop: true, rate: 1 }, // فيديو المحرّك (ملف في مجلد media)
+    remote: { osc: false, oscPort: 8000 }, // التحكم عن بعد بـ OSC
   };
 }
 
@@ -76,6 +77,7 @@ export function normalizeShow(s) {
   out.schedule = Array.isArray(s.schedule) ? s.schedule : [];
   out.zones = Array.isArray(s.zones) ? s.zones : [];
   out.video = normVideo({ ...d.video, ...(s.video || {}) });
+  out.remote = { ...d.remote, ...(s.remote || {}) };
   return out;
 }
 
@@ -154,6 +156,10 @@ export function applyAction(s, a) {
       if (l) l.map = normMap(a.map);
       break;
     }
+    case 'setRemote':
+      if (a.key === 'osc') s.remote.osc = !!a.value;
+      if (a.key === 'oscPort') s.remote.oscPort = Math.max(1, Math.min(65535, a.value | 0)) || 8000;
+      break;
     case 'setVideo':
       s.video = normVideo({ ...s.video, ...(a.video || {}) });
       break;
