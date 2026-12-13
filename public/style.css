@@ -189,3 +189,17 @@ table.sched tr.off { opacity: .5; }
 
 #btn3d { margin-inline-start: auto; margin-inline-end: 8px; }
 .layout-sel { max-width: 230px; }
+.pages { margin-top: 10px; gap: 4px; }
+.pages button { min-width: 34px; }
+.pages button.has:not(.primary) { border-color: var(--accent, #4aa3ff); }
+.pages sup { font-size: 10px; opacity: .75; }
+.deck-level { display: flex; align-items: center; gap: 4px; margin-inline-start: auto; font-size: 12px; } .deck-level input { width: 90px; }
+.pal-editor { margin-top: 16px; border: 1px solid var(--line, #2a3140); border-radius: 10px; padding: 8px 12px; }
+.pal-editor summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+.pal-chips { flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.pal-chip { display: inline-flex; align-items: center; gap: 6px; }
+.pal-chip.on { outline: 2px solid var(--accent, #4aa3ff); }
+.pal-chip .sw { width: 46px; height: 14px; border-radius: 4px; display: inline-block; }
+.grad-bar { position: relative; height: 36px; border-radius: 8px; margin: 18px 8px 10px; cursor: copy; touch-action: none; }
+.grad-bar .stop { position: absolute; top: -6px; width: 14px; height: 46px; transform: translateX(-50%); border: 2px solid #fff; border-radius: 6px; box-shadow: 0 0 0 1px #000a; cursor: ew-resize; }
+.grad-bar .stop.on { border-color: #ffd400; box-shadow: 0 0 0 2px #000, 0 0 8px #ffd400; }

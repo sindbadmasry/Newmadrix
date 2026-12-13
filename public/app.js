@@ -1,6 +1,6 @@
 // واجهة التحكم
-import { EFFECTS, BLENDS, BEAT_MODES, TRANSITIONS, SCRIPT_SAMPLE_EN } from './shared/effects.js';
-import { applyAction, VALUE_ACTIONS, PLACES, uid, createShow, newLayer } from './shared/state.js';
+import { EFFECTS, BLENDS, BEAT_MODES, TRANSITIONS, SCRIPT_SAMPLE_EN, PALETTES, MAX_PALETTES, gradientAt, setUserPalettes } from './shared/effects.js';
+import { applyAction, VALUE_ACTIONS, PLACES, PAGE_SIZE, PAGES, placeChoices, uid, createShow, newLayer } from './shared/state.js';
 import { createVideoSource, createEnginePlayer } from './video.js';
 import { REMOTE_HELP } from './shared/remote.js';
 import { CARD_ITEM_TYPES, CARD_MODES, normCard } from './shared/card.js';
@@ -19,7 +19,7 @@ const $ = (s) => document.querySelector(s);
 
 let show = null;
 let ws = null;
-const ui = { tab: 'layers', deck: 'A', dirty: false, local: true, view3d: true };
+const ui = { tab: 'layers', deck: 'A', dirty: false, local: true, view3d: true, page: 0 };
 document.getElementById('btn3d').onclick = () => { ui.view3d = !ui.view3d; updateTop(); };
 let live = { cue: { active: false, index: -1 }, out: {} };
 
@@ -64,6 +64,7 @@ function connect() {
     if (m.type === 'state') {
       login.hide();
       show = m.show; ui.local = m.local !== false;
+      setUserPalettes(show.palettes || []);
       if (m.auth) ui.auth = m.auth;
       setLocked(!!m.locked, true);
       if (m.lan) ui.lan = m.lan;
@@ -253,6 +254,11 @@ function updateTop() {
   t('#btnBlackout', show.blackout);
   t('#btnFreeze', show.freeze);
   if (document.activeElement !== $('#master')) $('#master').value = show.master;
+  for (const d of ['A', 'B']) {
+    const lv = show.decks[d].level ?? 1;
+    if (document.activeElement !== $(`#level${d}`)) $(`#level${d}`).value = lv;
+    $(`#levelV${d}`).textContent = `${Math.round(lv * 100)}%`;
+  }
   if (document.activeElement !== $('#crossfader')) $('#crossfader').value = show.crossfader;
   const tr = show.transition || { type: 'fade', soft: 0.2 };
   if (!$('#trType').options.length) $('#trType').replaceChildren(...opts(TRANSITIONS, tr.type));
@@ -290,6 +296,7 @@ $('#btnOutput').onclick = () => act({ type: 'setOutput', key: 'enabled', value: 
 $('#btnBlackout').onclick = () => act({ type: 'setGlobal', key: 'blackout', value: !show.blackout });
 $('#btnFreeze').onclick = () => act({ type: 'setGlobal', key: 'freeze', value: !show.freeze });
 $('#master').oninput = (e) => act({ type: 'setGlobal', key: 'master', value: +e.target.value });
+for (const d of ['A', 'B']) $(`#level${d}`).oninput = (e) => { act({ type: 'setDeckLevel', deck: d, value: +e.target.value }); $(`#levelV${d}`).textContent = `${Math.round(e.target.value * 100)}%`; };
 $('#crossfader').oninput = (e) => act({ type: 'setGlobal', key: 'crossfader', value: +e.target.value });
 $('#btnAutoFade').onclick = () => send({ type: 'cmd', cmd: 'autoFade', dur: +$('#fadeTime').value });
 $('#trType').onchange = (e) => act({ type: 'setTransition', key: 'type', value: e.target.value }, true);
@@ -365,6 +372,103 @@ function renderLayers() {
     h('p', { class: 'hint' }, 'الطبقة الأعلى تُرسم فوق التي تحتها. استخدم "جمع" أو "الأفتح" لدمج مؤثرات خلفيتها سوداء (نص، نجوم، حلقات). ',
       '"قناع": الطبقة نفسها مش بتظهر، لكن مكان النور فيها بيحدد فين الطبقات اللي تحتها تظهر (مثلاً نص فوق قوس قزح = نص ملوّن). "قناع معكوس" العكس.'),
     list,
+    renderPalettes(),
+  );
+}
+
+// ---------- محرّر التدرّج: باليتات خاصة ----------
+const rgbCss = (c) => `rgb(${c.map((v) => Math.round(v * 255)).join(',')})`;
+function gradientCss(stops) {
+  // التدرّج دايري: من 0 لأول نقطة ومن آخر نقطة لـ 1 هو نفس الحتة اللي بترجع للأول
+  const parts = [[0, gradientAt(stops, 0)], ...stops.map((x) => [x.p, gradientAt(stops, x.p)]), [1, gradientAt(stops, 0.99999)]];
+  return `linear-gradient(to right, ${parts.map(([p, c]) => `${rgbCss(c)} ${(p * 100).toFixed(2)}%`).join(', ')})`;
+}
+function renderPalettes() {
+  const list = show.palettes || [];
+  const sel = list.find((p) => p.id === ui.palSel) || list[0];
+  const builtins = Object.entries(PALETTES).filter(([, v]) => v.stops && !v.user).map(([k, v]) => [k, v.name]);
+  const fromSel = h('select', {}, [['', tr('تدرّج جديد')], ...builtins].map(([v, t]) => h('option', { value: v }, t)));
+  const create = () => {
+    const src = fromSel.value && PALETTES[fromSel.value];
+    const stops = src ? src.stops.map((c, i, a) => ({ p: i / a.length, c })) : [{ p: 0, c: '#ff0000' }, { p: 0.33, c: '#ffff00' }, { p: 0.66, c: '#0040ff' }];
+    const id = `u${uid()}`;
+    ui.palSel = id; ui.palStop = 0; ui.palOpen = true;
+    act({ type: 'addPalette', palette: { id, name: src ? tr(`${src.name} (نسخة)`) : tr(`باليتة ${list.length + 1}`), stops } });
+  };
+  const chips = h('div', { class: 'row pal-chips' }, list.map((p) => h('button', {
+    class: 'pal-chip' + (sel && p.id === sel.id ? ' on' : ''), title: p.name, 'data-no-tr': '',
+    onclick: () => { ui.palSel = p.id; ui.palStop = 0; renderAll(); },
+  }, h('span', { class: 'sw', style: `background:${gradientCss(p.stops)}` }), p.name)));
+
+  let editor = null;
+  if (sel) {
+    let stops = sel.stops.map((x) => ({ ...x }));
+    let si = Math.max(0, Math.min(stops.length - 1, ui.palStop | 0));
+    let pending = false;
+    const push = () => { if (pending) return; pending = true; requestAnimationFrame(() => { pending = false; act({ type: 'setPalette', id: sel.id, stops: stops.map((x) => ({ ...x })) }); }); };
+    const bar = h('div', { class: 'grad-bar', dir: 'ltr', title: tr('اضغط على الشريط علشان تضيف نقطة لون، واسحب النقط علشان تحركها') });
+    const color = h('input', { type: 'color' });
+    const pos = h('input', { type: 'number', min: 0, max: 100, step: 1, style: 'width:70px' });
+    const draw = () => {
+      bar.style.background = gradientCss([...stops].sort((a, b) => a.p - b.p));
+      bar.replaceChildren(...stops.map((x, i) => {
+        const k = h('div', { class: 'stop' + (i === si ? ' on' : ''), style: `left:${x.p * 100}%;background:${x.c}` });
+        k.addEventListener('pointerdown', (e) => {
+          e.stopPropagation(); e.preventDefault();
+          si = i; ui.palStop = i; draw();
+          const r = bar.getBoundingClientRect();
+          const move = (ev) => { stops[i].p = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)); draw(); push(); };
+          const up = () => {
+            window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
+            const moved = stops[i]; ui.palStop = [...stops].sort((a, b) => a.p - b.p).indexOf(moved);
+            act({ type: 'setPalette', id: sel.id, stops }); renderAll();
+          };
+          window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+        });
+        return k;
+      }));
+      color.value = stops[si].c; pos.value = Math.round(stops[si].p * 100);
+    };
+    bar.addEventListener('pointerdown', (e) => {
+      if (stops.length >= 16) return;
+      const r = bar.getBoundingClientRect(), p = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+      const c = gradientAt([...stops].sort((a, b) => a.p - b.p), p).map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
+      stops.push({ p, c: `#${c}` });
+      ui.palStop = [...stops].sort((a, b) => a.p - b.p).findIndex((x) => x.p === p);
+      act({ type: 'setPalette', id: sel.id, stops }); renderAll();
+    });
+    color.addEventListener('input', () => { stops[si].c = color.value; draw(); push(); });
+    pos.addEventListener('change', () => {
+      stops[si].p = Math.max(0, Math.min(1, (+pos.value || 0) / 100));
+      const moved = stops[si]; ui.palStop = [...stops].sort((a, b) => a.p - b.p).indexOf(moved);
+      act({ type: 'setPalette', id: sel.id, stops }); renderAll();
+    });
+    draw();
+    editor = h('div', { class: 'pal-edit' },
+      h('div', { class: 'row' },
+        h('label', {}, 'الاسم ', h('input', { value: sel.name, maxlength: 40, onchange: (e) => { act({ type: 'setPalette', id: sel.id, name: e.target.value }); renderAll(); } })),
+        h('span', { style: 'flex:1' }),
+        h('button', { class: 'small', onclick: () => { const id = `u${uid()}`; ui.palSel = id; act({ type: 'addPalette', palette: { id, name: tr(`${sel.name} (نسخة)`), stops: sel.stops } }); }, disabled: list.length >= MAX_PALETTES }, 'نسخة'),
+        h('button', { class: 'small del', onclick: () => { if (confirm(tr('مسح الباليتة؟ الطبقات اللي بتستخدمها هترجع لقوس قزح.'))) { ui.palSel = null; act({ type: 'removePalette', id: sel.id }); } } }, '✕ مسح'),
+      ),
+      bar,
+      h('div', { class: 'row' },
+        h('span', { class: 'muted' }, tr(`النقطة ${si + 1} من ${stops.length}`)),
+        h('label', {}, 'اللون ', color),
+        h('label', {}, 'المكان % ', pos),
+        h('button', { class: 'small', disabled: stops.length <= 2, onclick: () => { stops.splice(si, 1); ui.palStop = Math.max(0, si - 1); act({ type: 'setPalette', id: sel.id, stops }); renderAll(); } }, '✕ مسح النقطة'),
+      ),
+    );
+  }
+  return h('details', { class: 'pal-editor', open: !!ui.palOpen, ontoggle: (e) => { ui.palOpen = e.currentTarget.open; } },
+    h('summary', {}, 'محرّر الباليتات (تدرّج ألوان خاص)', list.length ? ` · ${list.length}` : ''),
+    h('div', { class: 'row' },
+      fromSel,
+      h('button', { disabled: list.length >= MAX_PALETTES, onclick: create }, '+ باليتة'),
+      h('span', { class: 'muted' }, 'الباليتات دي بتظهر في اختيار "الباليتة" في كل المؤثرات وعليها 🎨.'),
+    ),
+    list.length ? chips : null,
+    editor,
   );
 }
 
@@ -590,7 +694,8 @@ function download(name, obj) {
 function exportScene(i) {
   const pl = show.storage[i];
   const safe = pl.name.replace(/[\\/:*?"<>|]+/g, '').trim() || `scene-${i + 1}`;
-  download(`${safe}.scene.json`, { kind: 'arabmatrix-scene', version: 1, matrix: show.matrix, scene: pl });
+  const used = new Set(pl.layers.map((l) => l.params && l.params.pal));
+  download(`${safe}.scene.json`, { kind: 'arabmatrix-scene', version: 1, matrix: show.matrix, scene: pl, palettes: (show.palettes || []).filter((p) => used.has(p.id)) });
 }
 
 // ملف مشهد واحد بيتضاف على طول؛ ملف عرض كامل بنختار منه المشاهد
@@ -604,7 +709,8 @@ async function importScenesFile(f) {
   if (!empty) return toast('مفيش خانات فاضية في بنك المشاهد. امسح مشاهد الأول.');
   const doImport = (list) => {
     if (list.length > empty) return toast(tr(`اخترت ${list.length} مشهد وفيه ${empty} خانة فاضية بس`));
-    act({ type: 'importPlaces', scenes: list });
+    const used = new Set(list.flatMap((sc) => (sc.layers || []).map((l) => l && l.params && l.params.pal)));
+    act({ type: 'importPlaces', scenes: list, palettes: (Array.isArray(data.palettes) ? data.palettes : []).filter((p) => p && used.has(p.id)) });
     toast(tr(`اتضاف ${list.length} مشهد`));
   };
   if (scenes.length === 1) return doImport(scenes);
@@ -652,7 +758,15 @@ function renderZones() {
 
 function renderStorage() {
   const grid = h('div', { class: 'places' });
-  for (let i = 0; i < PLACES; i++) {
+  const page = Math.max(0, Math.min(PAGES - 1, ui.page | 0));
+  const countIn = (pg) => show.storage.slice(pg * PAGE_SIZE, (pg + 1) * PAGE_SIZE).filter(Boolean).length;
+  const pager = h('div', { class: 'row pages' }, h('span', { class: 'muted' }, 'الصفحة:'),
+    ...Array.from({ length: PAGES }, (_, pg) => {
+      const n = countIn(pg);
+      return h('button', { dir: 'ltr', class: 'small' + (pg === page ? ' primary' : '') + (n ? ' has' : ''), title: tr(`${n} مشهد`), onclick: () => { ui.page = pg; renderAll(); } },
+        `${pg + 1}`, n ? h('sup', {}, ` ${n}`) : null);
+    }));
+  for (let i = page * PAGE_SIZE; i < (page + 1) * PAGE_SIZE; i++) {
     const pl = show.storage[i];
     grid.append(h('div', { class: 'place' + (pl ? '' : ' empty') },
       h('div', { class: 'pname' }, `${i + 1}. ${pl ? pl.name : 'فارغ'}`),
@@ -677,6 +791,7 @@ function renderStorage() {
         h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) importScenesFile(f); } })),
       h('span', { class: 'muted' }, tr(`${empty} خانة فاضية`)),
     ),
+    pager,
     h('p', { class: 'hint' }, `زر "حفظ ${ui.deck}" يخزن كل طبقات Deck ${ui.deck} الحالية في الخانة. "← A" و"← B" يحمّلان المشهد في الـ Deck. حمّل المشهد في الـ Deck غير الظاهر ثم استخدم الانتقال التلقائي.`),
     grid,
     renderZones(),
@@ -684,10 +799,9 @@ function renderStorage() {
 }
 
 function renderCues() {
-  const filled = show.storage.map((p, i) => [i, p ? `${i + 1}. ${p.name}` : `${i + 1}. (فارغ)`]);
   const rows = show.cues.map((c, i) => h('tr', { 'data-cue': i, class: live.cue.index === i ? 'current' : '' },
     h('td', {}, i + 1),
-    h('td', {}, h('select', { onchange: (e) => act({ type: 'setCue', index: i, key: 'place', value: +e.target.value }) }, opts(filled, c.place))),
+    h('td', {}, h('select', { onchange: (e) => act({ type: 'setCue', index: i, key: 'place', value: +e.target.value }) }, opts(placeChoices(show.storage, c.place), c.place))),
     h('td', {}, h('input', { type: 'number', min: 0, step: 0.1, value: c.fade, onchange: (e) => act({ type: 'setCue', index: i, key: 'fade', value: +e.target.value }) })),
     h('td', {}, h('input', { type: 'number', min: 0.1, step: 0.1, value: c.hold, onchange: (e) => act({ type: 'setCue', index: i, key: 'hold', value: +e.target.value }) })),
     h('td', {},
@@ -756,8 +870,8 @@ function renderSettings() {
 let desk = null; // إعدادات نسخة سطح المكتب (لو شغالين جواها)
 if (window.desktop && window.desktop.getStartup) window.desktop.getStartup().then((d) => { desk = d; if (ui.tab === 'auto') renderAll(); }).catch(() => {});
 
-function placeOptions() {
-  return show.storage.map((p, i) => [i, `${i + 1}. ${p ? p.name : tr('(فارغ)')}`]);
+function placeOptions(cur) {
+  return placeChoices(show.storage, cur);
 }
 const dayFmt = (d) => d.toLocaleString(getLang() === 'en' ? 'en-GB' : 'ar-EG', { weekday: 'long', hour: 'numeric', minute: '2-digit' });
 function describeEvent(e) {
@@ -779,7 +893,7 @@ function renderCard() {
   const rows = c.items.map((it, i) => h('tr', {},
     h('td', {}, `${i + 1}`),
     h('td', {}, h('select', { onchange: (e) => setItem(i, { type: e.target.value }) }, opts(CARD_ITEM_TYPES, it.type))),
-    h('td', {}, it.type === 'scene' ? h('select', { onchange: (e) => setItem(i, { place: +e.target.value }) }, opts(placeOptions(), it.place))
+    h('td', {}, it.type === 'scene' ? h('select', { onchange: (e) => setItem(i, { place: +e.target.value }) }, opts(placeOptions(it.place), it.place))
       : it.type === 'rec' ? h('select', { onchange: (e) => setItem(i, { rec: e.target.value }) }, opts([['', tr('اختار تسجيل')], ...recs.map((r) => [r.name, r.name])], it.rec))
         : h('span', { class: 'muted' }, tr(`${show.cues.length} خطوة`))),
     h('td', {}, it.type === 'scene' ? h('input', { type: 'number', min: 1, max: 21600, value: it.seconds, style: 'width:80px', onchange: (e) => setItem(i, { seconds: +e.target.value }) })
@@ -900,7 +1014,7 @@ function renderAuto() {
       h('td', {}, h('input', { type: 'time', value: e.time, onchange: (ev) => set('time', ev.target.value, true) })),
       h('td', {}, h('select', { onchange: (ev) => set('action', ev.target.value, true) }, opts(SCHED_ACTIONS, e.action)),
         e.action === 'zone' ? h('select', { onchange: (ev) => set('zone', ev.target.value, true) }, opts([['', tr('اختار المنطقة')], ...show.zones.map((z) => [z.id, z.name])], e.zone || '')) : null,
-        e.action === 'place' || e.action === 'zone' ? h('select', { onchange: (ev) => set('place', +ev.target.value, true) }, opts(placeOptions(), e.place)) : null),
+        e.action === 'place' || e.action === 'zone' ? h('select', { onchange: (ev) => set('place', +ev.target.value, true) }, opts(placeOptions(e.place), e.place)) : null),
       h('td', {}, e.action === 'place' ? h('input', { type: 'number', min: 0, max: 60, step: 0.5, value: e.fade, style: 'width:70px', onchange: (ev) => set('fade', +ev.target.value) }) : null),
       h('td', {}, h('button', { class: 'small del', onclick: () => act({ type: 'removeSched', index: i }) }, '✕')),
     );
@@ -910,7 +1024,7 @@ function renderAuto() {
   return h('div', { class: 'grid2' },
     h('fieldset', {}, h('legend', {}, 'أول ما البرنامج يفتح'),
       h('label', { class: 'param' }, h('span', {}, 'يشغّل'), h('select', { onchange: (e) => act({ type: 'setStartup', key: 'action', value: e.target.value }, true) }, opts(STARTUP_ACTIONS, st.action))),
-      st.action === 'place' ? h('label', { class: 'param' }, h('span', {}, 'المشهد'), h('select', { onchange: (e) => act({ type: 'setStartup', key: 'place', value: +e.target.value }) }, opts(placeOptions(), st.place))) : null,
+      st.action === 'place' ? h('label', { class: 'param' }, h('span', {}, 'المشهد'), h('select', { onchange: (e) => act({ type: 'setStartup', key: 'place', value: +e.target.value }) }, opts(placeOptions(st.place), st.place))) : null,
       st.action === 'recording' ? h('label', { class: 'param' }, h('span', {}, 'التسجيل'), h('select', { onchange: (e) => act({ type: 'setStartup', key: 'rec', value: e.target.value }) },
         opts([['', tr('اختار تسجيل')], ...((ui.rec && ui.rec.list) || []).map((r) => [r.name, r.name])], st.rec || ''))) : null,
       h('label', { class: 'param' }, h('span', {}, 'يبدأ الإرسال لوحده'), h('input', { type: 'checkbox', checked: st.output, onchange: (e) => act({ type: 'setStartup', key: 'output', value: e.target.checked }) })),
@@ -998,11 +1112,14 @@ function renderRemote() {
   );
 }
 
-const INPUT_CHANNELS = ['الماستر', 'الكروس فيدر', 'تشغيل مشهد (1..48)', 'إطفاء كامل (فوق 50%)', 'زمن الانتقال (0..10 ث)'];
+const INPUT_CHANNELS = ['الماستر', 'الكروس فيدر', 'تشغيل مشهد (1..255)', 'إطفاء كامل (فوق 50%)', 'زمن الانتقال (0..10 ث)'];
 
 function renderMidiSettings() {
   const st = midi.state;
-  const targets = midiTargets(PLACES);
+  // أزرار المشاهد: الصفحة الأولى + أي مشهد مليان + اللي متربط فعلًا (مش 480 اختيار)
+  const keep = new Set([...Array(PAGE_SIZE).keys(), ...show.storage.map((p, i) => (p ? i : -1)).filter((i) => i >= 0),
+    ...show.midi.map((m) => /^place:(\d+)$/.exec(m.target)).filter(Boolean).map((x) => +x[1])]);
+  const targets = midiTargets([...keep].sort((a, b) => a - b));
   const setList = (list) => act({ type: 'setMidi', midi: list });
   const rows = show.midi.map((m, i) => h('tr', {},
     h('td', {}, h('select', { onchange: (e) => setList(show.midi.map((x, j) => (j === i ? { ...x, target: e.target.value } : x))) }, opts(targets, m.target))),
@@ -1152,7 +1269,8 @@ const midi = createMidi({
   getMappings: () => show.midi,
   setMappings: (list) => act({ type: 'setMidi', midi: list }),
   onValue: (target, v) => {
-    act({ type: 'setGlobal', key: target, value: v });
+    if (target === 'levelA' || target === 'levelB') act({ type: 'setDeckLevel', deck: target.slice(5), value: v });
+    else act({ type: 'setGlobal', key: target, value: v });
   },
   onTrigger: (target) => {
     const fade = +$('#fadeTime').value;

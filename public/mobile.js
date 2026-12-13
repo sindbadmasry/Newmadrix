@@ -159,6 +159,14 @@ function render() {
           masterOut.textContent = `${Math.round(e.target.value * 100)}%`;
           act({ type: 'setGlobal', key: 'master', value: +e.target.value }, false);
         } }), masterOut),
+      ...['A', 'B'].map((d) => {
+        const out = h('output', {}, `${Math.round((show.decks[d].level ?? 1) * 100)}%`);
+        return h('label', { class: 'm-master' }, h('span', {}, `Deck ${d}`),
+          h('input', { type: 'range', min: 0, max: 1, step: 0.01, value: show.decks[d].level ?? 1, oninput: (e) => {
+            out.textContent = `${Math.round(e.target.value * 100)}%`;
+            act({ type: 'setDeckLevel', deck: d, value: +e.target.value }, false);
+          } }), out);
+      }),
     ),
 
     h('section', { class: 'm-sec' },

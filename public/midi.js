@@ -4,16 +4,20 @@
 const BASE_TARGETS = [
   ['master', 'الماستر (فيدر)'],
   ['crossfader', 'الكروس فيدر (فيدر)'],
+  ['levelA', 'سطوع Deck A (فيدر)'],
+  ['levelB', 'سطوع Deck B (فيدر)'],
   ['blackout', 'إطفاء كامل (زر)'],
   ['freeze', 'تجميد (زر)'],
   ['autoFade', 'انتقال تلقائي (زر)'],
   ['cueGo', 'GO قائمة التشغيل (زر)'],
   ['cueStop', 'إيقاف القائمة (زر)'],
 ];
-export const CONTINUOUS = new Set(['master', 'crossfader']);
+export const CONTINUOUS = new Set(['master', 'crossfader', 'levelA', 'levelB']);
 
+// places: عدد الخانات، أو قايمة بأرقام الخانات اللي تظهر
 export function midiTargets(places) {
-  return [...BASE_TARGETS, ...Array.from({ length: places }, (_, i) => [`place:${i}`, `تشغيل مشهد ${i + 1} (زر)`])];
+  const list = Array.isArray(places) ? places : Array.from({ length: places }, (_, i) => i);
+  return [...BASE_TARGETS, ...list.map((i) => [`place:${i}`, `تشغيل مشهد ${i + 1} (زر)`])];
 }
 
 export function describe(m) {

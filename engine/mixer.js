@@ -65,6 +65,9 @@ export class Mixer {
       if (st.error) this.errors[layer.id] = st.error;
       blend(dst, this.tmp, opacity, layer.blend);
     }
+    // سطوع الـ Deck لوحده
+    const lv = deck.level ?? 1;
+    if (lv < 0.999) for (let i = 0; i < dst.length; i++) dst[i] *= lv;
     return alive;
   }
 

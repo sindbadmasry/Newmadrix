@@ -80,18 +80,63 @@ export const PALETTES = {
 export const PALETTE_OPTIONS = Object.entries(PALETTES).map(([k, v]) => [k, v.name]);
 const PAL_PARAM = { k: 'pal', type: 'select', options: PALETTE_OPTIONS, d: 'rainbow', label: 'الباليتة' };
 
+// ---------- باليتات المستخدم (محرّر التدرّج) ----------
+// محفوظة في العرض: show.palettes = [{ id: 'u…', name, stops: [{ p: 0..1, c: '#rrggbb' }] }]
+// المحرّك والواجهة بيسجّلوها هنا بنفس الترتيب، فتظهر في كل اختيارات "الباليتة"
+const USER_PAL = 'u';
+export const MAX_PALETTES = 32;
+const HEX = /^#[0-9a-f]{6}$/i;
+export function normPalette(p) {
+  p = p || {};
+  let stops = (Array.isArray(p.stops) ? p.stops : [])
+    .map((x) => ({ p: Math.max(0, Math.min(1, Number(x && x.p) || 0)), c: HEX.test(x && x.c) ? x.c.toLowerCase() : '#ffffff' }))
+    .slice(0, 16).sort((a, b) => a.p - b.p);
+  if (stops.length < 2) stops = [{ p: 0, c: '#ff0000' }, { p: 0.5, c: '#0000ff' }];
+  const id = typeof p.id === 'string' && /^u[a-z0-9]{1,15}$/.test(p.id) ? p.id : `${USER_PAL}${Math.random().toString(36).slice(2, 10)}`;
+  return { id, name: String(p.name || '').slice(0, 40) || 'باليتة', stops };
+}
+// اللون عند مكان x (0..1) في تدرّج دايري: بعد آخر نقطة بيرجع يتدرج لأول نقطة
+export function gradientAt(stops, x) {
+  const n = stops.length;
+  for (let i = 0; i < n; i++) {
+    const a = stops[i], b = stops[(i + 1) % n];
+    const pa = a.p, pb = i + 1 < n ? b.p : b.p + 1;
+    const xx = x < stops[0].p ? x + 1 : x;
+    if (xx >= pa && xx <= pb) { const k = pb > pa ? (xx - pa) / (pb - pa) : 0; const A = hex(a.c), B = hex(b.c); return [lerp(A[0], B[0], k), lerp(A[1], B[1], k), lerp(A[2], B[2], k)]; }
+  }
+  return hex(stops[0].c);
+}
+let userKeys = [];
+export function setUserPalettes(list) {
+  for (const k of userKeys) { delete PALETTES[k]; palCache.delete(k); }
+  for (let i = PALETTE_OPTIONS.length - 1; i >= 0; i--) if (PALETTE_OPTIONS[i][0].startsWith(USER_PAL)) PALETTE_OPTIONS.splice(i, 1);
+  userKeys = [];
+  for (const p of (Array.isArray(list) ? list : []).slice(0, MAX_PALETTES)) {
+    if (!p || !p.id || PALETTES[p.id]) continue;
+    PALETTES[p.id] = { name: p.name, user: true, grad: p.stops };
+    PALETTE_OPTIONS.push([p.id, `🎨 ${p.name}`]);
+    userKeys.push(p.id);
+  }
+}
+
 const palCache = new Map();
 export function palLut(id) {
-  const pal = PALETTES[id] && PALETTES[id].stops ? id : 'rainbow';
+  const P = PALETTES[id];
+  const pal = P && (P.stops || P.grad) ? id : 'rainbow';
   if (pal === 'rainbow') return HUE_FULL;
   let l = palCache.get(pal);
   if (l) return l;
-  const stops = PALETTES[pal].stops.map(hex), n = stops.length;
   l = new Float32Array(HUE_N * 3);
-  for (let i = 0; i < HUE_N; i++) {
-    const f = (i / HUE_N) * n, a = Math.floor(f), k = f - a;
-    const A = stops[a % n], B = stops[(a + 1) % n];
-    l[i * 3] = lerp(A[0], B[0], k); l[i * 3 + 1] = lerp(A[1], B[1], k); l[i * 3 + 2] = lerp(A[2], B[2], k);
+  if (PALETTES[pal].grad) {
+    const g = PALETTES[pal].grad;
+    for (let i = 0; i < HUE_N; i++) { const c = gradientAt(g, i / HUE_N); l[i * 3] = c[0]; l[i * 3 + 1] = c[1]; l[i * 3 + 2] = c[2]; }
+  } else {
+    const stops = PALETTES[pal].stops.map(hex), n = stops.length;
+    for (let i = 0; i < HUE_N; i++) {
+      const f = (i / HUE_N) * n, a = Math.floor(f), k = f - a;
+      const A = stops[a % n], B = stops[(a + 1) % n];
+      l[i * 3] = lerp(A[0], B[0], k); l[i * 3 + 1] = lerp(A[1], B[1], k); l[i * 3 + 2] = lerp(A[2], B[2], k);
+    }
   }
   palCache.set(pal, l);
   return l;

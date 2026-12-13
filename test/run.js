@@ -726,7 +726,7 @@ await test('English UI: exact, templated, nested and list translations', async (
   assert.equal(tr('3. فارغ'), '3. empty');
   assert.equal(tr('5. مشهد 5'), '5. Scene 5');
   assert.equal(tr('FPS 40 · 512 بكسل · 4 يونيفرس · 1536 قناة · 0 حزمة مُرسلة'), 'FPS 40 · 512 px · 4 universes · 1536 channels · 0 packets sent');
-  assert.equal(tr('القنوات بالترتيب من "أول قناة": 1) الماستر · 3) تشغيل مشهد (1..48)'), 'Channels in order from "First channel": 1) Master · 3) Play scene (1..48)');
+  assert.equal(tr('القنوات بالترتيب من "أول قناة": 1) الماستر · 3) تشغيل مشهد (1..255)'), 'Channels in order from "First channel": 1) Master · 3) Play scene (1..255)');
   assert.equal(tr('CC 7 · قناة 1'), 'CC 7 · channel 1');
   assert.equal(tr('Art-Net 0 → 10.0.0.2'), 'Art-Net 0 → 10.0.0.2');
   // كل أسماء المؤثرات والإعدادات والقوائم مترجمة
@@ -1525,6 +1525,88 @@ await test('recording: write/read round trip, timed playback, engine record + pl
     assert.match(outTxt, /Done/);
     assert.ok(pk.length >= 8 && pk.every((d) => d[0] === 255 && d[1] === 128), `cli packets ${pk.length}`);
   } finally { art.close(); ws.close(); await app.close(); }
+});
+
+await test('scene bank pages + per-deck level', async () => {
+  const { PLACES, PAGE_SIZE, placeChoices, normalizeShow } = await import('../public/shared/state.js');
+  assert.equal(PLACES, PAGE_SIZE * 10);
+  let s = createShow();
+  s.decks.A.layers = [{ id: 'a', effect: 'solid', params: { color: '#ffffff' }, opacity: 1, blend: 'normal', on: true }];
+  s = applyAction(s, { type: 'savePlace', deck: 'A', place: 300, name: 'صفحة 7' });
+  assert.equal(s.storage[300].name, 'صفحة 7');
+  s = applyAction(s, { type: 'savePlace', deck: 'A', place: PLACES, name: 'برّه' });
+  s = applyAction(s, { type: 'savePlace', deck: 'A', place: -1, name: 'برّه' });
+  assert.equal(s.storage.length, PLACES);
+  // ملف قديم (48 خانة) بيتفتح، والخانة 300 بتفضل بعد الحفظ والفتح
+  const old = normalizeShow({ ...JSON.parse(JSON.stringify(s)), storage: [{ name: 'قديم', layers: [] }] });
+  assert.equal(old.storage.length, PLACES); assert.equal(old.storage[0].name, 'قديم');
+  assert.equal(normalizeShow(JSON.parse(JSON.stringify(s))).storage[300].name, 'صفحة 7');
+  assert.deepEqual(placeChoices(s.storage, 5).map(([i]) => i), [5, 300]);
+  // سطوع الـ Deck
+  s.matrix = { w: 2, h: 1, d: 1 }; s.crossfader = 0;
+  s = applyAction(s, { type: 'setDeckLevel', deck: 'A', value: 0.5 });
+  const mx = new Mixer();
+  let out = mx.render(s, 0, 0.025, null);
+  assert.ok(Math.abs(out[0] - 0.5) < 0.01, `level ${out[0]}`);
+  s = applyAction(s, { type: 'loadPlace', deck: 'A', place: 300 }); // تحميل مشهد مايغيّرش السطوع
+  assert.equal(s.decks.A.level, 0.5);
+  s = applyAction(s, { type: 'copyDeck', from: 'A', to: 'B', ids: ['x'] });
+  assert.equal(s.decks.B.level, 1); assert.equal(s.decks.A.level, 0.5);
+  s = applyAction(s, { type: 'setDeckLevel', deck: 'A', value: 7 });
+  assert.equal(s.decks.A.level, 1);
+  assert.equal(normalizeShow({ decks: { A: { layers: [] }, B: { layers: [], level: 'x' } } }).decks.B.level, 1);
+  // من بعيد: OSC/HTTP
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'am-lvl-'));
+  const app = await start({ port: 0, host: '127.0.0.1', showFile: path.join(dir, 'show.json'), log: () => {} });
+  try {
+    assert.equal((await fetch(`http://127.0.0.1:${app.port}/api/do/level/B?value=0.25`)).status, 200);
+    assert.equal((await fetch(`http://127.0.0.1:${app.port}/api/do/level/C?value=0.25`)).status, 404);
+    const st = await (await fetch(`http://127.0.0.1:${app.port}/api/status`)).json();
+    assert.deepEqual(st.levels, { A: 1, B: 0.25 });
+  } finally { await app.close(); }
+});
+
+await test('custom palettes: gradient editor data, effects use them, import/export, removal', async () => {
+  const { normPalette, gradientAt, PALETTE_OPTIONS, palLut } = await import('../public/shared/effects.js');
+  const { normalizeShow } = await import('../public/shared/state.js');
+  // تطبيع: ترتيب النقط، ألوان غلط، أقل من نقطتين
+  const n = normPalette({ id: 'uabc', name: 'x', stops: [{ p: 0.8, c: '#00FF00' }, { p: 0.1, c: 'red' }] });
+  assert.deepEqual(n.stops, [{ p: 0.1, c: '#ffffff' }, { p: 0.8, c: '#00ff00' }]);
+  assert.equal(normPalette({ id: '../x' }).id.startsWith('u'), true);
+  assert.equal(normPalette({ stops: [{ p: 0, c: '#000000' }] }).stops.length, 2);
+  // التدرّج دايري: بعد آخر نقطة بيرجع للأولى
+  const st = [{ p: 0.25, c: '#ff0000' }, { p: 0.75, c: '#0000ff' }];
+  assert.deepEqual(gradientAt(st, 0.25).map((v) => Math.round(v * 255)), [255, 0, 0]);
+  assert.deepEqual(gradientAt(st, 0.5).map((v) => Math.round(v * 255)), [128, 0, 128]);
+  assert.deepEqual(gradientAt(st, 0).map((v) => Math.round(v * 255)), [128, 0, 128]); // نص الطريق من الأزرق (0.75) للأحمر (1.25)
+  // في العرض + المؤثرات
+  let s = createShow();
+  s.matrix = { w: 4, h: 1, d: 1 };
+  s = applyAction(s, { type: 'addPalette', palette: { id: 'ured', name: 'أحمر', stops: [{ p: 0, c: '#ff0000' }, { p: 0.5, c: '#ff0000' }] } });
+  assert.ok(PALETTE_OPTIONS.some(([k, v]) => k === 'ured' && v.includes('أحمر')));
+  s.decks.A.layers = [{ id: 'r', effect: 'rainbow', params: { ...defaultParams('rainbow'), pal: 'ured' }, opacity: 1, blend: 'normal', on: true }];
+  let out = new Mixer().render(s, 1, 0.025, null);
+  for (let i = 0; i < 4; i++) assert.deepEqual([...out.subarray(i * 3, i * 3 + 3)].map((v) => Math.round(v * 255)), [255, 0, 0]);
+  // تعديل النقط بيتعكس علطول (الكاش بيتمسح)
+  s = applyAction(s, { type: 'setPalette', id: 'ured', stops: [{ p: 0, c: '#00ff00' }, { p: 0.5, c: '#00ff00' }] });
+  out = new Mixer().render(s, 1, 0.025, null);
+  assert.equal(Math.round(out[1] * 255), 255); assert.equal(Math.round(out[0] * 255), 0);
+  s = applyAction(s, { type: 'setPalette', id: 'ured', name: 'أخضر' });
+  assert.equal(s.palettes[0].name, 'أخضر'); assert.equal(s.palettes[0].stops[0].c, '#00ff00');
+  // الحفظ والفتح
+  const re = normalizeShow(JSON.parse(JSON.stringify(s)));
+  assert.equal(re.palettes.length, 1); assert.equal(palLut('ured')[1], 1);
+  // مسح: الطبقة بترجع لقوس قزح
+  s = applyAction(s, { type: 'removePalette', id: 'ured' });
+  assert.ok(!PALETTE_OPTIONS.some(([k]) => k === 'ured'));
+  out = new Mixer().render(s, 1, 0.025, null);
+  assert.ok(new Set([...out].map((v) => Math.round(v * 10))).size > 2, 'rainbow again');
+  // استيراد مشهد ومعاه الباليتة بتاعته
+  s = applyAction(s, { type: 'importPlaces', scenes: [{ name: 'م', layers: [{ id: 'q', effect: 'rainbow', params: { pal: 'uimp' }, opacity: 1, blend: 'normal', on: true }] }],
+    palettes: [{ id: 'uimp', name: 'مستورد', stops: [{ p: 0, c: '#123456' }, { p: 0.5, c: '#654321' }] }] });
+  assert.equal(s.palettes.find((p) => p.id === 'uimp').name, 'مستورد');
+  s = applyAction(s, { type: 'importPlaces', scenes: [], palettes: [{ id: 'uimp', name: 'تاني', stops: [] }] });
+  assert.equal(s.palettes.filter((p) => p.id === 'uimp').length, 1);
 });
 
 await test('card export (module 1) + standalone card player (module 2)', async () => {

@@ -1,10 +1,22 @@
 // حالة العرض + الإجراءات — نفس الكود يعمل في المحرّك وفي الواجهة
-import { EFFECTS, defaultParams, TRANSITIONS } from './effects.js';
+import { EFFECTS, defaultParams, TRANSITIONS, normPalette, setUserPalettes, MAX_PALETTES } from './effects.js';
 import { normMap, normFilters, normDepth } from './layerfx.js';
 import { normCard } from './card.js';
 import { SCHED_ACTIONS, STARTUP_ACTIONS, newSchedEvent, parseTime } from './schedule.js';
 
-export const PLACES = 48;
+// بنك المشاهد: صفحات، كل صفحة 48 خانة (الصفحة الأولى = الخانات القديمة 1..48)
+export const PAGE_SIZE = 48;
+export const PAGES = 10;
+export const PLACES = PAGE_SIZE * PAGES;
+const placeOk = (i) => Number.isInteger(i) && i >= 0 && i < PLACES;
+
+// قايمة اختيار مشهد: المشاهد المليانة بس (مش 480 خانة)، ومعاها الخانات المطلوب تفضل ظاهرة (زي الاختيار الحالي)
+export function placeChoices(storage, ...keep) {
+  const out = [];
+  storage.forEach((p, i) => { if (p || keep.includes(i)) out.push([i, `${i + 1}. ${p ? p.name : '(فارغ)'}`]); });
+  if (!out.length) out.push([0, '1. (فارغ)']);
+  return out;
+}
 
 export function uid() {
   return Math.random().toString(36).slice(2, 10);
@@ -36,8 +48,8 @@ export function createShow() {
     master: 1, blackout: false, freeze: false,
     crossfader: 0,
     decks: {
-      A: { layers: [newLayer('rainbow')] },
-      B: { layers: [newLayer('plasma')] },
+      A: { layers: [newLayer('rainbow')], level: 1 }, // level = سطوع الـ Deck لوحده (قبل الكروس فيدر والماستر)
+      B: { layers: [newLayer('plasma')], level: 1 },
     },
     storage: Array(PLACES).fill(null),
     cues: [],
@@ -55,6 +67,7 @@ export function createShow() {
     video: { file: '', on: true, loop: true, rate: 1 }, // فيديو المحرّك (ملف في مجلد media)
     remote: { osc: false, oscPort: 8000 }, // التحكم عن بعد بـ OSC
     card: normCard({}), // إعدادات تصدير كارت التشغيل المستقل
+    palettes: [], // باليتات المستخدم (محرّر التدرّج): [{ id, name, stops: [{ p, c }] }]
   };
 }
 
@@ -63,8 +76,16 @@ export function normalizeShow(s) {
   const d = createShow();
   const out = { ...d, ...s };
   out.matrix = { ...d.matrix, ...(s.matrix || {}) };
+  out.palettes = (Array.isArray(s.palettes) ? s.palettes : []).slice(0, MAX_PALETTES).map(normPalette)
+    .filter((p, i, a) => a.findIndex((x) => x.id === p.id) === i);
+  setUserPalettes(out.palettes);
   out.decks = { A: s.decks?.A || d.decks.A, B: s.decks?.B || d.decks.B };
+  for (const k of ['A', 'B']) { const v = Number(out.decks[k].level); out.decks[k] = { ...out.decks[k], level: Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 1 }; }
   out.storage = Array.from({ length: PLACES }, (_, i) => (s.storage || [])[i] || null);
+  // ملفات من نسخة أقدم: إعدادات المؤثرات اللي اتضافت بعدها بتاخد قيمتها الافتراضية
+  const fill = (layers) => { for (const l of layers || []) if (l && EFFECTS[l.effect]) l.params = { ...defaultParams(l.effect), ...(l.params || {}) }; };
+  fill(out.decks.A.layers); fill(out.decks.B.layers);
+  for (const p of out.storage) if (p) fill(p.layers);
   out.patch = { segments: s.patch?.segments || d.patch.segments };
   out.output = { ...d.output, ...(s.output || {}) };
   out.cues = s.cues || [];
@@ -92,7 +113,7 @@ export const normVideo = (v) => ({
 const findLayer = (s, deck, id) => s.decks[deck]?.layers.find((l) => l.id === id);
 
 // إجراءات تغيّر القيم فقط (لا تحتاج إعادة بناء الواجهة عند المرسِل)
-export const VALUE_ACTIONS = new Set(['setGlobal', 'setParam', 'setLayer', 'setSegment', 'setOutput', 'setCue', 'setInput', 'setTimeline', 'setTlEvent', 'setTransition', 'setSched', 'setZone', 'setLayerMap', 'setLayerDepth', 'setCard']);
+export const VALUE_ACTIONS = new Set(['setGlobal', 'setParam', 'setLayer', 'setSegment', 'setOutput', 'setCue', 'setInput', 'setTimeline', 'setTlEvent', 'setTransition', 'setSched', 'setZone', 'setLayerMap', 'setLayerDepth', 'setCard', 'setDeckLevel', 'setPalette']);
 
 export function applyAction(s, a) {
   switch (a.type) {
@@ -214,7 +235,7 @@ export function applyAction(s, a) {
     }
     case 'copyDeck':
       // الأرقام الجديدة بتيجي مع الإجراء، علشان الواجهة والمحرّك يبقوا متفقين على نفس الطبقات
-      s.decks[a.to] = clone(s.decks[a.from]);
+      s.decks[a.to] = { ...clone(s.decks[a.from]), level: s.decks[a.to].level ?? 1 }; // السطوع بتاع الـ Deck نفسه مش بيتنسخ
       s.decks[a.to].layers.forEach((l, i) => (l.id = (Array.isArray(a.ids) && typeof a.ids[i] === 'string' && a.ids[i]) || `${l.id}${a.to}`));
       break;
     case 'importPlaces': { // مشاهد من ملف تاني بتتحط في الخانات الفاضية بالترتيب
@@ -224,6 +245,13 @@ export function applyAction(s, a) {
         if (i < 0) break;
         s.storage[i] = { name: String(sc.name || `مشهد ${i + 1}`).slice(0, 60), layers: clone(sc.layers.filter((l) => l && EFFECTS[l.effect])) };
       }
+      // الباليتات الخاصة اللي المشاهد دي بتستخدمها (لو مش موجودة)
+      for (const p of (Array.isArray(a.palettes) ? a.palettes : [])) {
+        if (s.palettes.length >= MAX_PALETTES) break;
+        const n = normPalette(p);
+        if (n.id === (p && p.id) && !s.palettes.some((x) => x.id === n.id)) s.palettes.push(n);
+      }
+      setUserPalettes(s.palettes);
       break;
     }
     case 'addZone':
@@ -243,18 +271,36 @@ export function applyAction(s, a) {
       s.zones = s.zones.filter((z) => z.id !== a.id);
       break;
     case 'savePlace':
+      if (!placeOk(a.place)) break;
       s.storage[a.place] = { name: a.name || `مشهد ${a.place + 1}`, layers: clone(s.decks[a.deck].layers) };
       break;
+    case 'addPalette':
+      if (s.palettes.length < MAX_PALETTES && !s.palettes.some((p) => p.id === a.palette?.id)) { s.palettes.push(normPalette(a.palette)); setUserPalettes(s.palettes); }
+      break;
+    case 'setPalette': {
+      const i = s.palettes.findIndex((p) => p.id === a.id);
+      if (i < 0) break;
+      s.palettes[i] = normPalette({ ...s.palettes[i], ...(a.name != null ? { name: a.name } : {}), ...(a.stops ? { stops: a.stops } : {}), id: a.id });
+      setUserPalettes(s.palettes);
+      break;
+    }
+    case 'removePalette':
+      s.palettes = s.palettes.filter((p) => p.id !== a.id);
+      setUserPalettes(s.palettes);
+      break;
+    case 'setDeckLevel':
+      if (s.decks[a.deck]) s.decks[a.deck].level = Math.max(0, Math.min(1, Number(a.value) || 0));
+      break;
     case 'loadPlace': {
-      const pl = s.storage[a.place];
-      if (pl) s.decks[a.deck] = { layers: clone(pl.layers) };
+      const pl = placeOk(a.place) && s.storage[a.place];
+      if (pl) s.decks[a.deck] = { ...s.decks[a.deck], layers: clone(pl.layers) };
       break;
     }
     case 'clearPlace':
-      s.storage[a.place] = null;
+      if (placeOk(a.place)) s.storage[a.place] = null;
       break;
     case 'renamePlace':
-      if (s.storage[a.place]) s.storage[a.place].name = a.name;
+      if (placeOk(a.place) && s.storage[a.place]) s.storage[a.place].name = String(a.name || '').slice(0, 60);
       break;
     case 'addSegment':
       s.patch.segments.push({ ...newSegment(), ...a.seg });

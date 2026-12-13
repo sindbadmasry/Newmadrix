@@ -133,7 +133,7 @@ const EN = {
   'يستمع · ${1} حزمة مستقبلة': 'Listening · ${1} packets received',
   'القنوات بالترتيب من "أول قناة": ${1}': 'Channels in order from "First channel": ${1}',
   'الكروس فيدر': 'Crossfader',
-  'تشغيل مشهد (1..48)': 'Play scene (1..48)',
+  'تشغيل مشهد (1..255)': 'Play scene (1..255)',
   'إطفاء كامل (فوق 50%)': 'Blackout (above 50%)',
   'زمن الانتقال (0..10 ث)': 'Fade time (0..10 s)',
   'ملف غير صالح': 'Invalid file',
@@ -455,7 +455,7 @@ const EN = {
   'OSC من غير كلمة سر: شغّله بس على شبكة موثوقة. كل العناوين بتبدأ بـ /am/ — مثلًا /am/place 3 أو /am/master 0.5. ': 'OSC has no password: only enable it on a trusted network. All addresses start with /am/, e.g. /am/place 3 or /am/master 0.5. ',
   'الـ HTTP API محمي بكلمة السر (للأجهزة التانية): ': 'The HTTP API uses the password (for other devices): ',
   'OSC: /am/… · HTTP: /api/do/…': 'OSC: /am/… · HTTP: /api/do/…',
-  'تشغيل مشهد من البنك (1..48)': 'Play a scene from the bank (1..48)', 'تشغيل مشهد (زرار)': 'Play a scene (button)',
+  'تشغيل مشهد من البنك (1..480)': 'Play a scene from the bank (1..480)', 'تشغيل مشهد (زرار)': 'Play a scene (button)',
   'انتقال تلقائي للـ Deck التاني': 'Auto fade to the other deck', 'قائمة التشغيل': 'Cue list', 'الإيقاع': 'Tempo',
   'مشهد منطقة رقم N (0 = إطفاء)': 'Scene of zone N (0 = off)', 'شفافية طبقة (A أو B، رقم الطبقة من 1)': 'Layer opacity (A or B, layer number from 1)',
   'تشغيل/إطفاء طبقة': 'Layer on/off', 'وقت Timecode للتايم لاين (OSC بس)': 'Timecode time for the timeline (OSC only)',
@@ -491,6 +491,20 @@ const EN = {
   '▶ بيشغّل ${n} — ${t}': '▶ Playing ${1} — ${2}',
   'التسجيل بيحفظ قنوات DMX اللي خارجة بالظبط (كل المؤثرات والمشاهد والانتقالات). التشغيل بيبعتها زي ما هي بدل المؤثرات — لازم "الإرسال" يكون شغال. ': 'A recording stores the exact DMX output (all effects, scenes and transitions). Playback sends it as-is instead of the effects; "Output" must be on. ',
   'ممكن كمان تشغّله من غير البرنامج خالص على أي جهاز عليه Node.js (زي Raspberry Pi): ': 'It can also play without the app on any machine with Node.js (e.g. a Raspberry Pi): ',
+  // محرّر الباليتات
+  'محرّر الباليتات (تدرّج ألوان خاص)': 'Palette editor (custom gradients)', 'تدرّج جديد': 'New gradient', '+ باليتة': '+ Palette',
+  'الباليتات دي بتظهر في اختيار "الباليتة" في كل المؤثرات وعليها 🎨.': 'These palettes appear in every effect\'s "Palette" choice, marked with 🎨.',
+  '${n} (نسخة)': '${1} (copy)', 'باليتة ${n}': 'Palette ${1}', 'باليتة': 'Palette', 'نسخة': 'Duplicate', '✕ مسح': '✕ Delete',
+  'اضغط على الشريط علشان تضيف نقطة لون، واسحب النقط علشان تحركها': 'Click the bar to add a color point, drag the points to move them',
+  'مسح الباليتة؟ الطبقات اللي بتستخدمها هترجع لقوس قزح.': 'Delete the palette? Layers using it go back to rainbow.',
+  'النقطة ${i} من ${n}': 'Point ${1} of ${2}', 'اللون ': 'Color ', 'المكان % ': 'Position % ', '✕ مسح النقطة': '✕ Delete point',
+  // سطوع كل Deck
+  'سطوع Deck A (فيدر)': 'Deck A level (fader)', 'سطوع Deck B (فيدر)': 'Deck B level (fader)',
+  'سطوع Deck A (و level/B لـ Deck B)': 'Deck A level (and level/B for Deck B)',
+  'سطوع Deck A لوحده (قبل الكروس فيدر والماستر)': 'Deck A level on its own (before the crossfader and master)',
+  'سطوع Deck B لوحده (قبل الكروس فيدر والماستر)': 'Deck B level on its own (before the crossfader and master)',
+  // صفحات بنك المشاهد
+  'الصفحة:': 'Page:', '${n} مشهد': '${1} scenes',
   // كارت التشغيل المستقل
   '💾 كارت مستقل': '💾 Standalone card', '💾 كارت التشغيل المستقل — العروض': '💾 Standalone playback card — shows',
   'البرنامج بيحسب العروض دي فريم فريم ويحطها على كارت SD أو فلاشة. المشغّل المستقل (Raspberry Pi أو أي جهاز) بيشغّلها لوحده ويبعتها Art-Net للكونترولرات من غير كمبيوتر. المؤثرات اللي محتاجة صوت أو كاميرا أو فيديو مباشر مش بتتسجل.': 'The app renders these shows frame by frame and puts them on an SD card or USB stick. The standalone player (a Raspberry Pi or any machine) plays them by itself and sends Art-Net to the controllers with no computer. Effects that need live audio, camera or video are not captured.',

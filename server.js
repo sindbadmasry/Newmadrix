@@ -225,6 +225,11 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
       case 'crossfader': fade = null; show.crossfader = clamp(n(0, show.crossfader)); broadcastValue('crossfader', show.crossfader); return true;
       case 'blackout': case 'freeze': show[parts[0]] = on(0); broadcastValue(parts[0], show[parts[0]]); return true;
       case 'output': engineAction({ type: 'setOutput', key: 'enabled', value: on(0) }); return true;
+      case 'level': { // /level/A 0.5  أو  /level/B 0.5 — سطوع الـ Deck
+        const d = String(parts[1] || '').toUpperCase();
+        if (d !== 'A' && d !== 'B') return false;
+        engineAction({ type: 'setDeckLevel', deck: d, value: clamp(n(0, show.decks[d].level ?? 1)) }); return true;
+      }
       case 'place': {
         // /place 3 [fade]  أو  /place/3 (زرار: بيشتغل لما القيمة 1)
         if (parts[1]) { if (args.length && n(0) < 0.5) return true; cue.active = false; goPlace(Number(parts[1]) - 1, n(0) > 1 ? n(0) : 0); return true; }
@@ -447,7 +452,7 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
       res.setHeader('content-type', 'application/json');
       if (url === '/api/status') {
         return res.end(JSON.stringify({
-          master: show.master, blackout: show.blackout, freeze: show.freeze, crossfader: show.crossfader, output: show.output.enabled,
+          master: show.master, levels: { A: show.decks.A.level ?? 1, B: show.decks.B.level ?? 1 }, blackout: show.blackout, freeze: show.freeze, crossfader: show.crossfader, output: show.output.enabled,
           locked: auth.locked, bpm: Math.round(beat.bpm * 10) / 10, fps: stats.fps, cue: { active: cue.active, index: cue.index },
           places: show.storage.map((p, i) => (p ? { n: i + 1, name: p.name } : null)).filter(Boolean),
           zones: show.zones.map((z, i) => ({ n: i + 1, name: z.name, place: z.place + 1 })),

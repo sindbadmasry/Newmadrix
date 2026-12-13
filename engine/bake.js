@@ -6,6 +6,7 @@ import { buildPatch, fillDmx } from './patch.js';
 import { RecWriter } from './recorder.js';
 import { BeatClock } from './beat.js';
 import { applyAction } from '../public/shared/state.js';
+import { setUserPalettes } from '../public/shared/effects.js';
 
 // خطوات العرض: [{ place, fade, hold }] بالثواني
 export function stepsFor(show, item, bpm = 120) {
@@ -30,6 +31,7 @@ export const stepsSeconds = (steps) => steps.reduce((a, s) => a + s.fade + s.hol
 
 export async function bake(show, steps, file, { fps = 40, bpm = 120, onProgress } = {}) {
   let s = JSON.parse(JSON.stringify(show));
+  setUserPalettes(s.palettes || []); // باليتات المستخدم (الـ Worker له نسخة لوحده من القايمة)
   Object.assign(s, { master: 1, blackout: false, freeze: false, crossfader: 0 });
   s.decks = { A: { layers: [] }, B: { layers: [] } };
   const mixer = new Mixer(), zones = new ZoneRenderer(), beat = new BeatClock();

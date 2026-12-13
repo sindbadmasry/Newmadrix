@@ -2,6 +2,7 @@
 // كل حدث = تشغيل مشهد من البنك في وقت محدد بزمن انتقال
 // مع الأغنية الواجهة هي اللي بتشغّل الأحداث؛ مع الـ Timecode المحرّك نفسه بيشغّلها
 import { createLtcDecoder } from './shared/ltc.js';
+import { placeChoices } from './shared/state.js';
 
 const TC_SOURCES = [['song', 'الأغنية'], ['mtc', 'MIDI Timecode (MTC)'], ['ltc', 'LTC (صوت SMPTE)'], ['artnet', 'Art-Net Timecode'], ['osc', 'OSC (/am/tc)']];
 
@@ -201,7 +202,6 @@ export function createTimeline(app) {
 
   function render() {
     const show = app.show, T = tl();
-    const places = show.storage.map((p, i) => [i, p ? `${i + 1}. ${p.name}` : `${i + 1}. (فارغ)`]);
     const filled = show.storage.map((p, i) => (p ? i : -1)).filter((i) => i >= 0);
     const isMtc = external(), src = source();
     if (src !== 'ltc' && st.ltc) stopLtc();
@@ -219,7 +219,7 @@ export function createTimeline(app) {
 
     const rows = T.events.map((e) => h('tr', { class: e.id === st.sel ? 'current' : '' },
       h('td', {}, h('input', { type: 'number', min: 0, step: 0.01, value: e.t, onchange: (ev) => app.act({ type: 'setTlEvent', id: e.id, key: 't', value: +ev.target.value }, true) })),
-      h('td', {}, h('select', { onchange: (ev) => app.act({ type: 'setTlEvent', id: e.id, key: 'place', value: +ev.target.value }) }, opts(places, e.place))),
+      h('td', {}, h('select', { onchange: (ev) => app.act({ type: 'setTlEvent', id: e.id, key: 'place', value: +ev.target.value }) }, opts(placeChoices(show.storage, e.place), e.place))),
       h('td', {}, h('input', { type: 'number', min: 0, step: 0.1, value: e.fade, onchange: (ev) => app.act({ type: 'setTlEvent', id: e.id, key: 'fade', value: +ev.target.value }) })),
       h('td', {},
         !isMtc && st.el && h('button', { class: 'small', title: 'اذهب لهذا الوقت', onclick: () => { st.el.currentTime = e.t; st.sel = e.id; app.rerender(); } }, '⏵'), ' ',

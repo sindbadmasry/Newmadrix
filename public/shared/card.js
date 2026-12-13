@@ -21,7 +21,7 @@ export function normCardItem(it) {
   const type = CARD_ITEM_TYPES.some(([k]) => k === it.type) ? it.type : 'scene';
   return {
     type, name: str(it.name),
-    place: num(it.place, 0, 0, 47) | 0, rec: str(it.rec, 200),
+    place: num(it.place, 0, 0, 9999) | 0, rec: str(it.rec, 200),
     seconds: num(it.seconds, 60, 1, 6 * 3600), cycles: num(it.cycles, 1, 1, 100) | 0,
     repeat: num(it.repeat, 1, 0, 1000) | 0, // 0 = بلا نهاية
   };
