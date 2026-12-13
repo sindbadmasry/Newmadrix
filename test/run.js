@@ -29,9 +29,14 @@ import { createMtcParser } from '../public/midi.js';
 let passed = 0;
 function usbPortRecording(out, path) { return out.ports.get(path).port.port.recording; }
 
+// كل اختبار له حد أقصى للوقت: لو علّق، بيطبع اسمه ويكمّل بدل ما البناء يفضل واقف
+const TEST_TIMEOUT = 30000;
 async function test(name, fn) {
-  try { await fn(); passed++; console.log('✓', name); }
+  let timer;
+  const limit = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`علّق أكتر من ${TEST_TIMEOUT / 1000} ثانية`)), TEST_TIMEOUT); });
+  try { await Promise.race([fn(), limit]); passed++; console.log('✓', name); }
   catch (e) { console.error('✗', name, '\n ', e); process.exitCode = 1; }
+  finally { clearTimeout(timer); }
 }
 
 await test('Art-Net ArtDmx packet layout', () => {
@@ -771,3 +776,5 @@ await test('Open DMX patch: one universe per port, labelled for the monitor', ()
 });
 
 console.log(`\n${passed} اختبار ناجح`);
+// لو فيه حاجة لسه مفتوحة (منفذ أو مؤقت) ما تمنعش البرنامج إنه يخلص
+setTimeout(() => process.exit(process.exitCode ?? 0), 500).unref();
