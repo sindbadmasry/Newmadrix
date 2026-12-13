@@ -1,6 +1,7 @@
 // الميكسر: يرسم طبقات كل Deck ثم يمزج A و B بالـ Crossfader
 import { EFFECTS, beatEnvelope, transitionMap } from '../public/shared/effects.js';
 import { runScript } from './script.js';
+import { isMapped, mapSize, mapInto, applyFilters } from '../public/shared/layerfx.js';
 
 export class Mixer {
   constructor() {
@@ -36,7 +37,16 @@ export class Mixer {
       this.tmp.fill(0);
       try {
         const t = layer.tempo && ctx.beat ? ctx.beat.pos / 2 : ctx.t;
-        fx.render(this.tmp, { ...ctx, t, p: layer.params, st });
+        const m = layer.map;
+        if (isMapped(m)) {
+          // المؤثر بيترسم بحجم المكان بتاعه، وبعدين بيتنقل للشاشة (دوران، تكرار، قلب)
+          const [sw, sh] = mapSize(m, ctx.w, ctx.h);
+          if (!st.mbuf || st.mbuf.length !== sw * sh * 3) st.mbuf = new Float32Array(sw * sh * 3);
+          st.mbuf.fill(0);
+          fx.render(st.mbuf, { ...ctx, w: sw, h: sh, t, p: layer.params, st });
+          mapInto(this.tmp, ctx.w, ctx.h, st.mbuf, sw, sh, m);
+        } else fx.render(this.tmp, { ...ctx, t, p: layer.params, st });
+        if (layer.filters && layer.filters.length) applyFilters(this.tmp, ctx.w, ctx.h, layer.filters, st);
       } catch (e) {
         continue; // مؤثر معطوب لا يوقف العرض كله
       }

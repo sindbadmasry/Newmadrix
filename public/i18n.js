@@ -416,6 +416,15 @@ const EN = {
   'شريط تحت': 'Bottom strip', 'النص اليمين': 'Right half', 'الاسم': 'Name', 'المكان (x، y)': 'Position (x, y)', 'الحجم': 'Size',
   'كل منطقة جزء من الشاشة (بالبكسل، المصفوفة ${1}×${2}) بيعرض مشهد من البنك لوحده، فوق الخرج الرئيسي — مثلاً لافتة المحل في الشاشة كلها وشريط عروض تحت بمحتوى تاني. الماستر والإطفاء الكامل بيأثروا على كل المناطق. تقدر تغيّر مشهد أي منطقة من الموبايل أو من جدول المواعيد.': 'Each zone is part of the screen (in pixels, matrix ${1}×${2}) that plays its own scene from the bank on top of the main output — e.g. the shop sign on the whole screen and an offers strip at the bottom with different content. Master and blackout affect all zones. You can change a zone\'s scene from a phone or the schedule.',
   'تغيير مشهد منطقة': 'Change zone scene', 'اختار المنطقة': 'Choose zone', 'منطقة ${1}': 'Zone ${1}', '🔲 المناطق': '🔲 Zones',
+  // مكان الطبقة والفلاتر
+  'من غير تكرار': 'No repeat', 'تكرار': 'Repeat', 'تكرار بمرآة': 'Mirror repeat',
+  'تنعيم (Blur)': 'Blur', 'عكس الألوان': 'Invert', 'مرآة يمين/شمال': 'Mirror left/right', 'مرآة فوق/تحت': 'Mirror top/bottom',
+  'كاليدوسكوب': 'Kaleidoscope', 'بكسلات كبيرة': 'Pixelate', 'إزاحة الألوان': 'Hue shift', 'أبيض وأسود': 'Grayscale',
+  'تقليل الألوان': 'Posterize', 'حواف بس': 'Edges only',
+  'المكان والفلاتر': 'Placement & filters', 'من الشمال': 'From left', 'من فوق': 'From top', 'الارتفاع': 'Height',
+  'الدوران': 'Rotation', 'برّه المكان': 'Outside the area', 'قلب يمين/شمال': 'Flip horizontal', 'قلب فوق/تحت': 'Flip vertical',
+  'الشاشة كلها (رجوع)': 'Whole screen (reset)', '+ فلتر…': '+ Filter…', 'لفوق': 'Move up',
+  'الفلاتر بتتطبق بالترتيب على الطبقة دي بس.': 'Filters apply in order, to this layer only.',
 };
 
 // كلمات بتتغير جوه أي نص (أسماء افتراضية وفواصل عربية)

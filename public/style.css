@@ -180,3 +180,8 @@ table.sched tr.off { opacity: .5; }
 .zone-map { position: relative; width: 220px; background: #000; border: 1px solid var(--line); border-radius: 4px; direction: ltr; }
 .zone-box { position: absolute; border: 2px solid var(--a); background: rgba(255,159,28,.18); box-sizing: border-box; overflow: hidden; font-size: 11px; color: #ffd27a; padding: 1px 3px; }
 .nowrap { white-space: nowrap; }
+.extras { margin-top: 8px; }
+.extras.open { border-top: 1px dashed var(--line); padding-top: 8px; }
+.filters { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.param.filter > span { min-width: 120px; }
+.param.filter input[type=range] { flex: 1; }

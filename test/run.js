@@ -1117,6 +1117,61 @@ await test('engine renders zones into the output', async () => {
   } finally { await app.close(); }
 });
 
+await test('layer map + filters: place, tile, flip, filters, reducer, i18n', async () => {
+  const L = await import('../public/shared/layerfx.js');
+  const { applyAction, createShow } = await import('../public/shared/state.js');
+  const { Mixer } = await import('../engine/mixer.js');
+  // مؤثر لون ثابت في نص الشاشة اليمين بس
+  const W = 8, H = 2, src = new Float32Array(4 * 2 * 3).fill(1);
+  const dst = new Float32Array(W * H * 3);
+  L.mapInto(dst, W, H, src, 4, 2, L.normMap({ x: 0.5, w: 0.5 }));
+  const lit = (b) => [...Array(b.length / 3)].map((_, i) => (b[i * 3] > 0.5 ? 1 : 0)).join('');
+  assert.equal(lit(dst), '0000111100001111');
+  // تكرار: نص الشاشة بيتكرر على الكل
+  const g = new Float32Array(4 * 2 * 3); for (let i = 0; i < 2; i++) g[i * 3] = 1; // أول بكسلين بس
+  const d2 = new Float32Array(W * H * 3);
+  L.mapInto(d2, W, H, g, 4, 2, L.normMap({ w: 0.5, tile: 'repeat' }));
+  assert.equal(lit(d2).slice(0, 8), '11001100');
+  // قلب أفقي
+  const d3 = new Float32Array(4 * 1 * 3);
+  const s3 = new Float32Array(4 * 3); s3[0] = 1;
+  L.mapInto(d3, 4, 1, s3, 4, 1, L.normMap({ flipX: true }));
+  assert.equal(lit(d3), '0001');
+  // فلاتر
+  const b = new Float32Array([1, 0, 0, 0, 0, 0]);
+  L.applyFilters(b, 2, 1, [{ type: 'invert', k: 1, on: true }], {});
+  assert.deepEqual([...b], [0, 1, 1, 1, 1, 1]);
+  const m = new Float32Array([1, 0, 0, 0, 0, 0]);
+  L.applyFilters(m, 2, 1, [{ type: 'mirrorX', k: 1, on: true }], {});
+  assert.equal(m[3], 1);
+  const off = new Float32Array([1, 0, 0]);
+  L.applyFilters(off, 1, 1, [{ type: 'invert', k: 1, on: false }], {});
+  assert.equal(off[0], 1);
+  for (const [type] of L.FILTERS) { // كل فلتر يشتغل من غير ما يبوّظ القيم
+    const x = new Float32Array(6 * 4 * 3).map((_, i) => (i % 7) / 7);
+    L.applyFilters(x, 6, 4, [{ type, k: 0.7, on: true }], {});
+    assert.ok(x.every((v) => Number.isFinite(v) && v >= -1e-6 && v <= 1 + 1e-6), type);
+  }
+  // الريديوسر
+  let s = createShow();
+  const id = s.decks.A.layers[0].id;
+  s = applyAction(s, { type: 'setLayerMap', deck: 'A', id, map: { x: 5, w: 'x', tile: 'bad' } });
+  assert.deepEqual(s.decks.A.layers[0].map, { x: 1, y: 0, w: 1, h: 1, rot: 0, tile: 'none', flipX: false, flipY: false });
+  s = applyAction(s, { type: 'setFilters', deck: 'A', id, filters: [{ type: 'gray', k: 3 }, { type: 'nope' }] });
+  assert.deepEqual(s.decks.A.layers[0].filters, [{ type: 'gray', k: 1, on: true }]);
+  // المكسر: لون أبيض في النص اليمين بس
+  s = createShow(); s.matrix = { ...s.matrix, w: 8, h: 2 };
+  s.decks.A.layers = [{ id: 'a', effect: 'solid', params: { color: '#ffffff' }, opacity: 1, blend: 'normal', on: true, map: L.normMap({ x: 0.5, w: 0.5 }) }];
+  s.crossfader = 0; s.master = 1; s.blackout = false;
+  const mx = new Mixer(); const out = mx.render(s, 1, 1 / 40);
+  assert.equal(lit(out), '0000111100001111');
+  // ترجمة
+  const i18n = await import('../public/i18n.js');
+  try { i18n.setLang('en'); } catch {}
+  for (const [, t] of [...L.TILES, ...L.FILTERS]) assert.ok(!/[؀-ۿ]/.test(i18n.tr(t)), t);
+  try { i18n.setLang('ar'); } catch {}
+});
+
 console.log(`\n${passed} اختبار ناجح`);
 // لو فيه حاجة لسه مفتوحة (منفذ أو مؤقت) ما تمنعش البرنامج إنه يخلص
 setTimeout(() => process.exit(process.exitCode ?? 0), 500).unref();

@@ -1,5 +1,6 @@
 // حالة العرض + الإجراءات — نفس الكود يعمل في المحرّك وفي الواجهة
 import { EFFECTS, defaultParams, TRANSITIONS } from './effects.js';
+import { normMap, normFilters } from './layerfx.js';
 import { SCHED_ACTIONS, STARTUP_ACTIONS, newSchedEvent, parseTime } from './schedule.js';
 
 export const PLACES = 48;
@@ -80,7 +81,7 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 const findLayer = (s, deck, id) => s.decks[deck]?.layers.find((l) => l.id === id);
 
 // إجراءات تغيّر القيم فقط (لا تحتاج إعادة بناء الواجهة عند المرسِل)
-export const VALUE_ACTIONS = new Set(['setGlobal', 'setParam', 'setLayer', 'setSegment', 'setOutput', 'setCue', 'setInput', 'setTimeline', 'setTlEvent', 'setTransition', 'setSched', 'setZone']);
+export const VALUE_ACTIONS = new Set(['setGlobal', 'setParam', 'setLayer', 'setSegment', 'setOutput', 'setCue', 'setInput', 'setTimeline', 'setTlEvent', 'setTransition', 'setSched', 'setZone', 'setLayerMap']);
 
 export function applyAction(s, a) {
   switch (a.type) {
@@ -140,6 +141,16 @@ export function applyAction(s, a) {
       if (!l) break;
       if (a.key === 'effect' && EFFECTS[a.value]) { l.effect = a.value; l.params = defaultParams(a.value); }
       else if (['opacity', 'blend', 'on', 'beat', 'tempo'].includes(a.key)) l[a.key] = a.value;
+      break;
+    }
+    case 'setLayerMap': { // مكان الطبقة: بيتبعت كامل
+      const l = findLayer(s, a.deck, a.id);
+      if (l) l.map = normMap(a.map);
+      break;
+    }
+    case 'setFilters': {
+      const l = findLayer(s, a.deck, a.id);
+      if (l) l.filters = normFilters(a.filters);
       break;
     }
     case 'setTransition':

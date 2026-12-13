@@ -7,6 +7,7 @@ import { createPatchUI } from './patch-ui.js';
 import { createAudio } from './audio.js';
 import { createTimeline } from './timeline.js';
 import { tr, setLang, getLang, initialLang } from './i18n.js';
+import { DEFAULT_MAP, TILES, FILTERS, normMap, isMapped } from './shared/layerfx.js';
 import { SCHED_ACTIONS, DAY_NAMES, STARTUP_ACTIONS, nextEvent } from './shared/schedule.js';
 import { ensureRasters, RASTER, toB64 } from './raster.js';
 
@@ -281,6 +282,7 @@ function renderLayers() {
       ),
       h('div', { class: 'params' }, fx ? fx.params.filter((d) => !d.when || d.when(l.params)).map((d) => paramControl(deck, l, d)) : null),
       presetRow(deck, l),
+      layerExtras(deck, l),
     ));
   });
   return h('div', {},
@@ -288,6 +290,53 @@ function renderLayers() {
     h('p', { class: 'hint' }, 'الطبقة الأعلى تُرسم فوق التي تحتها. استخدم "جمع" أو "الأفتح" لدمج مؤثرات خلفيتها سوداء (نص، نجوم، حلقات). ',
       '"قناع": الطبقة نفسها مش بتظهر، لكن مكان النور فيها بيحدد فين الطبقات اللي تحتها تظهر (مثلاً نص فوق قوس قزح = نص ملوّن). "قناع معكوس" العكس.'),
     list,
+  );
+}
+
+// ---------- مكان الطبقة والفلاتر ----------
+const openExtras = new Set(); // الطبقات اللي لوحة المكان والفلاتر فيها مفتوحة
+function layerExtras(deck, l) {
+  const open = openExtras.has(l.id);
+  const m = normMap(l.map || DEFAULT_MAP), fl = l.filters || [];
+  const badge = [isMapped(l.map) ? '📐' : '', fl.length ? `✨${fl.length}` : ''].join(' ').trim();
+  const head = h('button', { class: 'small', onclick: () => { open ? openExtras.delete(l.id) : openExtras.add(l.id); renderAll(); } },
+    open ? '▾ ' : '▸ ', 'المكان والفلاتر', badge ? ` (${badge})` : '');
+  if (!open) return h('div', { class: 'row extras' }, head);
+  const setMap = (key, value) => { m[key] = value; act({ type: 'setLayerMap', deck, id: l.id, map: { ...m } }); };
+  const pct = (key, label, min, max) => {
+    const out = h('output', {}, `${Math.round(m[key] * 100)}%`);
+    return h('label', { class: 'param' }, h('span', {}, label),
+      h('input', { type: 'range', min, max, step: 0.01, value: m[key], oninput: (e) => { out.textContent = `${Math.round(e.target.value * 100)}%`; setMap(key, +e.target.value); } }), out);
+  };
+  const rotOut = h('output', {}, `${Math.round(m.rot)}°`);
+  const setF = (list) => act({ type: 'setFilters', deck, id: l.id, filters: list }, true);
+  const addSel = h('select', { onchange: (e) => { if (e.target.value) setF([...fl, { type: e.target.value, k: 0.5 }]); } },
+    h('option', { value: '' }, '+ فلتر…'), opts(FILTERS, ''));
+  return h('div', { class: 'extras open' }, head,
+    h('div', { class: 'params' },
+      pct('x', 'من الشمال', -1, 1), pct('y', 'من فوق', -1, 1), pct('w', 'العرض', 0.05, 2), pct('h', 'الارتفاع', 0.05, 2),
+      h('label', { class: 'param' }, h('span', {}, 'الدوران'),
+        h('input', { type: 'range', min: -180, max: 180, step: 1, value: m.rot, oninput: (e) => { rotOut.textContent = `${e.target.value}°`; setMap('rot', +e.target.value); } }), rotOut),
+      h('label', { class: 'param' }, h('span', {}, 'برّه المكان'), h('select', { onchange: (e) => setMap('tile', e.target.value) }, opts(TILES, m.tile))),
+      h('label', { class: 'param' }, h('span', {}, 'قلب يمين/شمال'), h('input', { type: 'checkbox', checked: m.flipX, onchange: (e) => setMap('flipX', e.target.checked) })),
+      h('label', { class: 'param' }, h('span', {}, 'قلب فوق/تحت'), h('input', { type: 'checkbox', checked: m.flipY, onchange: (e) => setMap('flipY', e.target.checked) })),
+      h('div', { class: 'param' }, h('button', { class: 'small', onclick: () => act({ type: 'setLayerMap', deck, id: l.id, map: DEFAULT_MAP }, true) }, 'الشاشة كلها (رجوع)')),
+    ),
+    h('div', { class: 'filters' },
+      fl.map((f, i) => {
+        const out = h('output', {}, `${Math.round(f.k * 100)}%`);
+        return h('div', { class: 'param filter' },
+          h('input', { type: 'checkbox', checked: f.on !== false, onchange: (e) => setF(fl.map((x, j) => (j === i ? { ...x, on: e.target.checked } : x))) }),
+          h('span', {}, FILTERS.find(([k]) => k === f.type)?.[1] || f.type),
+          h('input', { type: 'range', min: 0, max: 1, step: 0.01, value: f.k, oninput: (e) => {
+            out.textContent = `${Math.round(e.target.value * 100)}%`;
+            act({ type: 'setFilters', deck, id: l.id, filters: fl.map((x, j) => (j === i ? { ...x, k: +e.target.value } : x)) }, false);
+          } }), out,
+          h('button', { class: 'small', title: 'لفوق', disabled: i === 0, onclick: () => { const L = [...fl]; [L[i - 1], L[i]] = [L[i], L[i - 1]]; setF(L); } }, '▲'),
+          h('button', { class: 'small del', onclick: () => setF(fl.filter((_, j) => j !== i)) }, '✕'));
+      }),
+      h('div', { class: 'row' }, addSel, h('span', { class: 'muted' }, 'الفلاتر بتتطبق بالترتيب على الطبقة دي بس.')),
+    ),
   );
 }
 
