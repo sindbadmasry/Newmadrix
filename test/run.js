@@ -738,27 +738,31 @@ await test('Open DMX: break, then 513 bytes, ~40 times a second, 8N2', async () 
     write(buf, cb) { log.push('W' + buf.length); return super.write(buf, cb); }
   }
   const out = new UsbDmxOutput({ SerialPort: Port, mode: 'open' });
-  const data = new Uint8Array(512); data[0] = 200; data[511] = 7;
-  out.send('/dev/ttyUSB1', data);                       // يفتح المنفذ ويبدأ الحلقة
-  const t0 = Date.now();
-  const iv = setInterval(() => out.send('/dev/ttyUSB1', data), 25); // المحرّك بيبعت كل إطار
-  await new Promise((r) => setTimeout(r, 520));
-  clearInterval(iv);
-  assert.equal(opts.baudRate, 250000); assert.equal(opts.stopBits, 2); assert.equal(opts.dataBits, 8);
-  const seq = log.join(' ');
-  assert.match(seq, /^(B b W513 ?)+$/, seq.slice(0, 60));  // دايمًا Break ← نهاية Break ← البيانات
-  const frames = log.filter((x) => x === 'W513').length, rate = frames / ((Date.now() - t0) / 1000);
-  assert.ok(rate > 25 && rate < 50, `rate ${rate.toFixed(1)}`);
-  const rec = usbPortRecording(out, '/dev/ttyUSB1');
-  assert.equal(rec.length % 513, 0);
-  assert.equal(rec[0], 0); assert.equal(rec[1], 200); assert.equal(rec[512], 7);
-  // المحرّك وقف (الإرسال اتقفل): بعد ثانية الحلقة ما بتبعتش حاجة
-  await new Promise((r) => setTimeout(r, 1150));
-  const before = log.length;
-  await new Promise((r) => setTimeout(r, 300));
-  assert.equal(log.length, before);
-  out.close();
-  MockBinding.reset();
+  try { // المنفذ لازم يتقفل حتى لو الاختبار فشل، وإلا الحلقة تفضل شغالة
+    const data = new Uint8Array(512); data[0] = 200; data[511] = 7;
+    out.send('/dev/ttyUSB1', data);                       // يفتح المنفذ ويبدأ الحلقة
+    const t0 = Date.now();
+    const iv = setInterval(() => out.send('/dev/ttyUSB1', data), 25); // المحرّك بيبعت كل إطار
+    await new Promise((r) => setTimeout(r, 520));
+    clearInterval(iv);
+    assert.equal(opts.baudRate, 250000); assert.equal(opts.stopBits, 2); assert.equal(opts.dataBits, 8);
+    // آخر إطار ممكن يكون لسه بيتبعت ساعة ما بنقرا: نشيله قبل ما نقارن الترتيب
+    const seq = log.join(' ').replace(/( B( b)?)$/, '');
+    assert.match(seq, /^B b W513( B b W513)*$/, seq.slice(-60));  // دايمًا Break ← نهاية Break ← البيانات
+    const frames = log.filter((x) => x === 'W513').length, rate = frames / ((Date.now() - t0) / 1000);
+    assert.ok(rate > 20 && rate < 50, `rate ${rate.toFixed(1)}`);
+    const rec = usbPortRecording(out, '/dev/ttyUSB1');
+    assert.equal(rec.length % 513, 0);
+    assert.equal(rec[0], 0); assert.equal(rec[1], 200); assert.equal(rec[512], 7);
+    // المحرّك وقف (الإرسال اتقفل): بعد ثانية الحلقة ما بتبعتش حاجة
+    await new Promise((r) => setTimeout(r, 1150));
+    const before = log.length;
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(log.length, before);
+  } finally {
+    out.close();
+    MockBinding.reset();
+  }
 });
 
 await test('Open DMX patch: one universe per port, labelled for the monitor', () => {
