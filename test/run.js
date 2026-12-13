@@ -27,6 +27,7 @@ import { beatEnvelope } from '../public/shared/effects.js';
 import { createMtcParser } from '../public/midi.js';
 import { prayerTimes, hijriDate, clockRuns, clockGlyphs, textMotion, areaRows } from '../public/shared/textfx.js';
 import { Auth } from '../engine/auth.js';
+import { ZoneRenderer } from '../engine/zones.js';
 import { dueEvents, catchUpEvents, nextEvent, newSchedEvent } from '../public/shared/schedule.js';
 import fs from 'node:fs';
 
@@ -1038,6 +1039,80 @@ await test('display-only lock: blocks changes from everyone until the PIN', asyn
     assert.deepEqual(msgs.at(-1), { type: 'lockInfo', locked: false });
     send({ type: 'action', action: { type: 'setGlobal', key: 'master', value: 0.2 } }); await wait();
     assert.ok(!msgs.slice(-1).some((m) => m.type === 'error'));
+    ws.close();
+  } finally { await app.close(); }
+});
+
+// ---------- إدارة العروض ----------
+await test('import scenes into empty slots, copyDeck keeps ids in sync', () => {
+  let s = createShow();
+  s = applyAction(s, { type: 'savePlace', deck: 'A', place: 0, name: 'موجود' });
+  s = applyAction(s, { type: 'savePlace', deck: 'A', place: 2, name: 'موجود 2' });
+  s = applyAction(s, { type: 'importPlaces', scenes: [{ name: 'جديد 1', layers: [{ id: 'x', effect: 'fire', params: {} }] }, null, { name: 'جديد 2', layers: [{ effect: 'nope' }, { id: 'y', effect: 'solid', params: {} }] }] });
+  assert.deepEqual(s.storage.slice(0, 4).map((p) => p && p.name), ['موجود', 'جديد 1', 'موجود 2', 'جديد 2']);
+  assert.deepEqual(s.storage[3].layers.map((l) => l.effect), ['solid']); // المؤثر المجهول اتشال
+  // البنك مليان: الزيادة بتتجاهل من غير أخطاء
+  s.storage = s.storage.map((p, i) => p || { name: 'f' + i, layers: [] });
+  s = applyAction(s, { type: 'importPlaces', scenes: [{ name: 'زيادة', layers: [] }] });
+  assert.ok(!s.storage.some((p) => p.name === 'زيادة'));
+  assert.ok(touchesScript(s, { type: 'importPlaces', scenes: [{ layers: [{ effect: 'script' }] }] }));
+  // نسخ Deck: نفس الأرقام عند الواجهة والمحرّك
+  const a1 = applyAction(createShow(), { type: 'copyDeck', from: 'A', to: 'B', ids: ['k1'] });
+  assert.equal(a1.decks.B.layers[0].id, 'k1');
+  const c = createShow(), d = JSON.parse(JSON.stringify(c));
+  assert.deepEqual(applyAction(c, { type: 'copyDeck', from: 'A', to: 'B' }).decks.B.layers.map((l) => l.id), applyAction(d, { type: 'copyDeck', from: 'A', to: 'B' }).decks.B.layers.map((l) => l.id));
+});
+
+await test('zones: own scene in a rectangle, crossfade, master, cleanup', () => {
+  let s = createShow(); s.matrix = { w: 8, h: 4 };
+  s.storage[0] = { name: 'red', layers: [{ id: 'r', effect: 'solid', params: { color: '#ff0000' }, opacity: 1, blend: 'normal', on: true }] };
+  s.storage[1] = { name: 'blue', layers: [{ id: 'b', effect: 'solid', params: { color: '#0000ff' }, opacity: 1, blend: 'normal', on: true }] };
+  s = applyAction(s, { type: 'addZone', zone: { id: 'z1', x: 4, y: 2, w: 10, h: 10, place: 0, fade: 1 } });
+  assert.equal(s.zones[0].w, 10);
+  const out = new Float32Array(8 * 4 * 3).fill(0.5), zr = new ZoneRenderer();
+  const px = (x, y) => [...out.subarray((y * 8 + x) * 3, (y * 8 + x) * 3 + 3)].map((v) => Math.round(v * 100) / 100);
+  zr.apply(s, out, 0, 0.02, {}, {}, null, 0.5);
+  assert.deepEqual(px(0, 0), [0.5, 0.5, 0.5]); // برّه المنطقة: الخرج الرئيسي زي ما هو
+  assert.deepEqual(px(7, 3), [0.5, 0, 0]);     // جوّه: أحمر × الماستر (والمنطقة اتقصت على حدود المصفوفة)
+  assert.deepEqual(px(4, 2), [0.5, 0, 0]);
+  s = applyAction(s, { type: 'setZone', id: 'z1', key: 'place', value: 1 });
+  zr.apply(s, out, 10, 0.02, {}, {}, null, 1);    // بداية الانتقال
+  zr.apply(s, out, 10.5, 0.02, {}, {}, null, 1);  // في النص
+  assert.deepEqual(px(5, 3), [0.5, 0, 0.5]);
+  zr.apply(s, out, 11.2, 0.02, {}, {}, null, 1);
+  assert.deepEqual(px(5, 3), [0, 0, 1]);
+  assert.equal(zr.mixers.size, 1); // المشهد القديم اتشال
+  s = applyAction(s, { type: 'setZone', id: 'z1', key: 'on', value: false });
+  out.fill(0.5); zr.apply(s, out, 12, 0.02, {}, {}, null, 1);
+  assert.deepEqual(px(5, 3), [0.5, 0.5, 0.5]);
+  assert.equal(zr.mixers.size, 0);
+  // مشهد فاضي = أسود
+  s = applyAction(s, { type: 'setZone', id: 'z1', key: 'on', value: true });
+  s = applyAction(s, { type: 'setZone', id: 'z1', key: 'place', value: -1 });
+  zr.apply(s, out, 20, 0.02, {}, {}, null, 1); zr.apply(s, out, 25, 0.02, {}, {}, null, 1);
+  assert.deepEqual(px(5, 3), [0, 0, 0]);
+  // الجدول: كل منطقة ليها آخر حدث لوحدها
+  const S = [newSchedEvent({ time: '08:00', action: 'zone', zone: 'a', place: 1 }), newSchedEvent({ time: '09:00', action: 'zone', zone: 'b', place: 2 }), newSchedEvent({ time: '10:00', action: 'place', place: 3 })];
+  assert.deepEqual(catchUpEvents(S, new Date(2026, 11, 12, 11)).map((e) => e.zone || e.action), ['a', 'b', 'place']);
+});
+
+await test('engine renders zones into the output', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'am-zone-'));
+  let s = createShow(); s.matrix = { w: 4, h: 2 };
+  s.decks.A.layers = [{ id: 'g', effect: 'solid', params: { color: '#00ff00' }, opacity: 1, blend: 'normal', on: true }];
+  s.storage[5] = { name: 'w', layers: [{ id: 'w', effect: 'solid', params: { color: '#ffffff' }, opacity: 1, blend: 'normal', on: true }] };
+  s.zones = [{ id: 'z', name: 'z', on: true, x: 0, y: 1, w: 4, h: 1, place: 5, fade: 0 }];
+  s.patch.segments = [{ id: 's', protocol: 'artnet', ip: '127.0.0.1', universe: 0, channel: 1, x: 0, y: 0, w: 4, h: 2, wiring: 'rows', corner: 'tl', order: 'RGB' }];
+  fs.writeFileSync(path.join(dir, 'show.json'), JSON.stringify(s));
+  const app = await start({ port: 0, host: '127.0.0.1', showFile: path.join(dir, 'show.json'), log: () => {} });
+  try {
+    const ws = new WebSocket(`ws://127.0.0.1:${app.port}`);
+    await new Promise((r) => ws.once('open', r)); await new Promise((r) => setTimeout(r, 150));
+    const got = new Promise((r) => ws.on('message', (d) => { const m = JSON.parse(d); if (m.type === 'dmx') r(m); }));
+    ws.send(JSON.stringify({ type: 'cmd', cmd: 'dmx', index: 0 }));
+    const d = Buffer.from((await got).data, 'base64');
+    assert.deepEqual([...d.subarray(0, 3)], [0, 255, 0]);     // الصف الأول: Deck A أخضر
+    assert.deepEqual([...d.subarray(12, 15)], [255, 255, 255]); // الصف التاني: المنطقة أبيض
     ws.close();
   } finally { await app.close(); }
 });

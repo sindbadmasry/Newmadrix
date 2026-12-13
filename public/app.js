@@ -223,7 +223,7 @@ $('#btnCut').onclick = () => act({ type: 'setGlobal', key: 'crossfader', value: 
 document.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = () => { ui.deck = b.dataset.edit; ui.tab = 'layers'; renderAll(); }));
 document.querySelectorAll('[data-copy]').forEach((b) => (b.onclick = () => {
   const from = b.dataset.copy;
-  act({ type: 'copyDeck', from, to: from === 'A' ? 'B' : 'A' });
+  act({ type: 'copyDeck', from, to: from === 'A' ? 'B' : 'A', ids: show.decks[from].layers.map(() => uid()) });
 }));
 document.querySelectorAll('#tabs button').forEach((b) => (b.onclick = () => { ui.tab = b.dataset.tab; renderAll(); }));
 
@@ -442,6 +442,76 @@ async function imageToRgb(file) {
 let rasterTimer;
 const ensureBitmaps = () => ensureRasters(() => show, (a) => act(a, false));
 
+// ---------- تصدير واستيراد المشاهد ----------
+function download(name, obj) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(obj)], { type: 'application/json' }));
+  a.download = name; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+function exportScene(i) {
+  const pl = show.storage[i];
+  const safe = pl.name.replace(/[\\/:*?"<>|]+/g, '').trim() || `scene-${i + 1}`;
+  download(`${safe}.scene.json`, { kind: 'arabmatrix-scene', version: 1, matrix: show.matrix, scene: pl });
+}
+
+// ملف مشهد واحد بيتضاف على طول؛ ملف عرض كامل بنختار منه المشاهد
+async function importScenesFile(f) {
+  let data;
+  try { data = JSON.parse(await f.text()); } catch { return toast('الملف ده مش ملف عرض أو مشهد'); }
+  const scenes = data && data.kind === 'arabmatrix-scene' && data.scene ? [data.scene]
+    : Array.isArray(data && data.storage) ? data.storage.filter(Boolean) : null;
+  if (!scenes || !scenes.length) return toast('مفيش مشاهد في الملف ده');
+  const empty = show.storage.filter((p) => !p).length;
+  if (!empty) return toast('مفيش خانات فاضية في بنك المشاهد. امسح مشاهد الأول.');
+  const doImport = (list) => {
+    if (list.length > empty) return toast(tr(`اخترت ${list.length} مشهد وفيه ${empty} خانة فاضية بس`));
+    act({ type: 'importPlaces', scenes: list });
+    toast(tr(`اتضاف ${list.length} مشهد`));
+  };
+  if (scenes.length === 1) return doImport(scenes);
+  const checks = scenes.map((sc) => h('input', { type: 'checkbox', checked: true }));
+  const box = h('div', { class: 'login-overlay' }, h('div', { class: 'login-box modal' },
+    h('h2', {}, '📥 استيراد مشاهد'),
+    h('p', {}, tr(`اختار المشاهد اللي عايزها (فيه ${empty} خانة فاضية). العرض الحالي مش هيتغير.`)),
+    h('div', { class: 'modal-list' }, scenes.map((sc, i) => h('label', {}, checks[i], ' ', h('span', { 'data-no-tr': '' }, sc.name || `${i + 1}`), h('span', { class: 'muted' }, tr(` · ${(sc.layers || []).length} طبقة`))))),
+    h('div', { class: 'row' },
+      h('button', { class: 'primary', onclick: () => { box.remove(); doImport(scenes.filter((_, i) => checks[i].checked)); } }, 'استيراد'),
+      h('button', { onclick: () => box.remove() }, 'إلغاء'))));
+  document.body.append(box);
+}
+
+// ---------- المناطق المنفصلة ----------
+function renderZones() {
+  const { w: W, h: H } = show.matrix;
+  const sceneOpts = [[-1, tr('(بدون — من الخرج الرئيسي)')], ...show.storage.map((p, i) => (p ? [i, `${i + 1}. ${p.name}`] : null)).filter(Boolean)];
+  const map = h('div', { class: 'zone-map', style: `aspect-ratio:${W}/${H}` },
+    show.zones.filter((z) => z.on).map((z, i) => h('div', { class: 'zone-box', style: `left:${(z.x / W) * 100}%;top:${(z.y / H) * 100}%;width:${(z.w / W) * 100}%;height:${(z.h / H) * 100}%` }, h('span', { 'data-no-tr': '' }, z.name))));
+  const rows = show.zones.map((z) => {
+    const set = (key, value, rerender = true) => act({ type: 'setZone', id: z.id, key, value }, rerender);
+    const num = (key, max) => h('input', { type: 'number', min: key === 'w' || key === 'h' ? 1 : 0, max, value: z[key], style: 'width:64px', onchange: (e) => set(key, +e.target.value) });
+    return h('tr', { class: z.on ? '' : 'off' },
+      h('td', {}, h('input', { type: 'checkbox', checked: z.on, onchange: (e) => set('on', e.target.checked) })),
+      h('td', {}, h('input', { type: 'text', value: z.name, style: 'width:110px', 'data-no-tr': '', onchange: (e) => set('name', e.target.value) })),
+      h('td', { class: 'nowrap' }, num('x', W - 1), ' ', num('y', H - 1)),
+      h('td', { class: 'nowrap' }, num('w', W), ' × ', num('h', H)),
+      h('td', {}, h('select', { onchange: (e) => set('place', +e.target.value) }, opts(sceneOpts, z.place))),
+      h('td', {}, h('input', { type: 'number', min: 0, max: 60, step: 0.5, value: z.fade, style: 'width:60px', onchange: (e) => set('fade', +e.target.value, false) })),
+      h('td', {}, h('button', { class: 'small del', onclick: () => act({ type: 'removeZone', id: z.id }) }, '✕')));
+  });
+  const add = (over) => act({ type: 'addZone', zone: { id: uid(), ...over } });
+  return h('fieldset', { style: 'margin-top:16px' }, h('legend', {}, '🔲 مناطق منفصلة'),
+    h('div', { class: 'row' },
+      h('button', { onclick: () => add({}) }, '+ منطقة'),
+      h('button', { onclick: () => add({ name: tr('شريط تحت'), x: 0, y: H - Math.max(1, Math.round(H / 4)), w: W, h: Math.max(1, Math.round(H / 4)) }) }, '+ شريط تحت'),
+      h('button', { onclick: () => add({ name: tr('النص اليمين'), x: Math.floor(W / 2), y: 0, w: W - Math.floor(W / 2), h: H }) }, '+ النص اليمين'),
+    ),
+    show.zones.length ? h('div', { class: 'zones-wrap' }, map,
+      h('table', { class: 'sched' }, h('thead', {}, h('tr', {}, ['', 'الاسم', 'المكان (x، y)', 'الحجم', 'المشهد', 'انتقال (ث)', ''].map((t) => h('th', {}, t)))), h('tbody', {}, rows))) : null,
+    h('p', { class: 'hint' }, `كل منطقة جزء من الشاشة (بالبكسل، المصفوفة ${W}×${H}) بيعرض مشهد من البنك لوحده، فوق الخرج الرئيسي — مثلاً لافتة المحل في الشاشة كلها وشريط عروض تحت بمحتوى تاني. الماستر والإطفاء الكامل بيأثروا على كل المناطق. تقدر تغيّر مشهد أي منطقة من الموبايل أو من جدول المواعيد.`),
+  );
+}
+
 function renderStorage() {
   const grid = h('div', { class: 'places' });
   for (let i = 0; i < PLACES; i++) {
@@ -457,13 +527,21 @@ function renderStorage() {
           act({ type: 'savePlace', deck: ui.deck, place: i, name: pl?.name || tr(`مشهد ${i + 1}`) });
         } }, `حفظ ${ui.deck}`),
         pl && h('button', { onclick: () => { const n = prompt('اسم المشهد', pl.name); if (n) act({ type: 'renamePlace', place: i, name: n }); } }, '✎'),
+        pl && h('button', { title: 'تصدير المشهد ده لوحده في ملف', onclick: () => exportScene(i) }, '⬇'),
         pl && h('button', { class: 'del', onclick: () => confirm('حذف المشهد؟') && act({ type: 'clearPlace', place: i }) }, '✕'),
       ),
     ));
   }
+  const empty = show.storage.filter((p) => !p).length;
   return h('div', {},
+    h('div', { class: 'row' },
+      h('span', { class: 'filebtn' }, h('button', { onclick: (e) => e.currentTarget.nextSibling.click() }, '📥 استيراد مشاهد من ملف'),
+        h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) importScenesFile(f); } })),
+      h('span', { class: 'muted' }, tr(`${empty} خانة فاضية`)),
+    ),
     h('p', { class: 'hint' }, `زر "حفظ ${ui.deck}" يخزن كل طبقات Deck ${ui.deck} الحالية في الخانة. "← A" و"← B" يحمّلان المشهد في الـ Deck. حمّل المشهد في الـ Deck غير الظاهر ثم استخدم الانتقال التلقائي.`),
     grid,
+    renderZones(),
   );
 }
 
@@ -543,6 +621,7 @@ function placeOptions() {
 const dayFmt = (d) => d.toLocaleString(getLang() === 'en' ? 'en-GB' : 'ar-EG', { weekday: 'long', hour: 'numeric', minute: '2-digit' });
 function describeEvent(e) {
   const name = tr(SCHED_ACTIONS.find(([k]) => k === e.action)?.[1] || '');
+  if (e.action === 'zone') return `${name}: ${show.zones.find((z) => z.id === e.zone)?.name || '?'} ← ${show.storage[e.place]?.name || `${e.place + 1}`}`;
   return e.action === 'place' ? `${name}: ${show.storage[e.place]?.name || `${e.place + 1}`}` : name;
 }
 
@@ -557,7 +636,8 @@ function renderAuto() {
         h('input', { type: 'checkbox', checked: e.days.includes(k), onchange: (ev) => set('days', ev.target.checked ? [...e.days, k] : e.days.filter((x) => x !== k), true) }), d))),
       h('td', {}, h('input', { type: 'time', value: e.time, onchange: (ev) => set('time', ev.target.value, true) })),
       h('td', {}, h('select', { onchange: (ev) => set('action', ev.target.value, true) }, opts(SCHED_ACTIONS, e.action)),
-        e.action === 'place' ? h('select', { onchange: (ev) => set('place', +ev.target.value, true) }, opts(placeOptions(), e.place)) : null),
+        e.action === 'zone' ? h('select', { onchange: (ev) => set('zone', ev.target.value, true) }, opts([['', tr('اختار المنطقة')], ...show.zones.map((z) => [z.id, z.name])], e.zone || '')) : null,
+        e.action === 'place' || e.action === 'zone' ? h('select', { onchange: (ev) => set('place', +ev.target.value, true) }, opts(placeOptions(), e.place)) : null),
       h('td', {}, e.action === 'place' ? h('input', { type: 'number', min: 0, max: 60, step: 0.5, value: e.fade, style: 'width:70px', onchange: (ev) => set('fade', +ev.target.value) }) : null),
       h('td', {}, h('button', { class: 'small del', onclick: () => act({ type: 'removeSched', index: i }) }, '✕')),
     );

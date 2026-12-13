@@ -25,7 +25,10 @@ body.mobile { padding: 0 12px calc(24px + env(safe-area-inset-bottom)); max-widt
 .m-status { color: var(--muted); font-size: 13px; margin-top: 8px; }
 .m-foot { text-align: center; margin-top: 18px; font-size: 13px; }
 .m-foot a { color: var(--accent); }
-body.mobile.locked main button, body.mobile.locked main input, body.mobile.locked main textarea { opacity: .4; pointer-events: none; }
+body.mobile.locked main button, body.mobile.locked main input, body.mobile.locked main textarea, body.mobile.locked main select { opacity: .4; pointer-events: none; }
 .m-lock { background: #3a2a00; border: 1px solid var(--a); color: #ffd27a; border-radius: 12px; padding: 12px; margin-top: 12px; display: flex; align-items: center; gap: 10px; }
 .m-lock span { flex: 1; }
 body.mobile.locked .m-lock button { opacity: 1; pointer-events: auto; }
+.m-zone { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.m-zone span { min-width: 90px; }
+.m-zone select { flex: 1; min-height: 48px; font-size: 16px; border-radius: 10px; }

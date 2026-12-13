@@ -404,6 +404,18 @@ const EN = {
   'الواجهة الكاملة ←': 'Full interface →',
   'صفحة التحكم من الموبايل (افتحها من أي موبايل على نفس الشبكة): ': 'Mobile control page (open it on any phone on the same network): ',
   '📱 جرّب صفحة الموبايل هنا': '📱 Try the mobile page here',
+
+  // إدارة العروض
+  'تصدير المشهد ده لوحده في ملف': 'Export this scene to a file', '📥 استيراد مشاهد من ملف': '📥 Import scenes from a file', '${1} خانة فاضية': '${1} empty slots',
+  'الملف ده مش ملف عرض أو مشهد': 'This is not a show or scene file', 'مفيش مشاهد في الملف ده': 'This file has no scenes',
+  'مفيش خانات فاضية في بنك المشاهد. امسح مشاهد الأول.': 'The scene bank has no empty slots. Delete some scenes first.',
+  'اخترت ${1} مشهد وفيه ${2} خانة فاضية بس': 'You chose ${1} scenes but there are only ${2} empty slots', 'اتضاف ${1} مشهد': '${1} scenes added',
+  '📥 استيراد مشاهد': '📥 Import scenes', 'اختار المشاهد اللي عايزها (فيه ${1} خانة فاضية). العرض الحالي مش هيتغير.': 'Choose the scenes you want (${1} empty slots). The current show is not changed.',
+  ' · ${1} طبقة': ' · ${1} layers', 'استيراد': 'Import', 'إلغاء': 'Cancel',
+  '(بدون — من الخرج الرئيسي)': '(none — main output)', '🔲 مناطق منفصلة': '🔲 Separate zones', '+ منطقة': '+ Zone', '+ شريط تحت': '+ Bottom strip', '+ النص اليمين': '+ Right half',
+  'شريط تحت': 'Bottom strip', 'النص اليمين': 'Right half', 'الاسم': 'Name', 'المكان (x، y)': 'Position (x, y)', 'الحجم': 'Size',
+  'كل منطقة جزء من الشاشة (بالبكسل، المصفوفة ${1}×${2}) بيعرض مشهد من البنك لوحده، فوق الخرج الرئيسي — مثلاً لافتة المحل في الشاشة كلها وشريط عروض تحت بمحتوى تاني. الماستر والإطفاء الكامل بيأثروا على كل المناطق. تقدر تغيّر مشهد أي منطقة من الموبايل أو من جدول المواعيد.': 'Each zone is part of the screen (in pixels, matrix ${1}×${2}) that plays its own scene from the bank on top of the main output — e.g. the shop sign on the whole screen and an offers strip at the bottom with different content. Master and blackout affect all zones. You can change a zone\'s scene from a phone or the schedule.',
+  'تغيير مشهد منطقة': 'Change zone scene', 'اختار المنطقة': 'Choose zone', 'منطقة ${1}': 'Zone ${1}', '🔲 المناطق': '🔲 Zones',
 };
 
 // كلمات بتتغير جوه أي نص (أسماء افتراضية وفواصل عربية)

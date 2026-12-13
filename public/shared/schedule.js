@@ -3,7 +3,7 @@
 // الوقت من ساعة الجهاز اللي شغال عليه البرنامج
 
 export const SCHED_ACTIONS = [
-  ['place', 'تشغيل مشهد'], ['cues', 'تشغيل قائمة التشغيل'], ['cueStop', 'إيقاف قائمة التشغيل'],
+  ['place', 'تشغيل مشهد'], ['zone', 'تغيير مشهد منطقة'], ['cues', 'تشغيل قائمة التشغيل'], ['cueStop', 'إيقاف قائمة التشغيل'],
   ['blackout', 'إطفاء كامل'], ['unblackout', 'رجوع النور'], ['outputOn', 'بدء الإرسال'], ['outputOff', 'إيقاف الإرسال'],
 ];
 export const DAY_NAMES = ['أحد', 'اثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'];
@@ -13,7 +13,7 @@ export const STARTUP_ACTIONS = [
 ];
 
 // كل نوع حدث بيأثر على حاجة واحدة؛ عند التشغيل بنطبق آخر حدث من كل مجموعة
-const GROUP = { place: 'content', cues: 'content', cueStop: 'content', blackout: 'light', unblackout: 'light', outputOn: 'output', outputOff: 'output' };
+const GROUP = { zone: 'zone', place: 'content', cues: 'content', cueStop: 'content', blackout: 'light', unblackout: 'light', outputOn: 'output', outputOff: 'output' };
 
 export function parseTime(s) {
   const m = /^(\d{1,2}):(\d{2})$/.exec(String(s || ''));
@@ -51,7 +51,8 @@ function occurrences(schedule, now, dir) {
 // بعد ما البرنامج يفتح (مثلاً بعد ما النور قطع): آخر حدث من كل مجموعة، بالترتيب
 export function catchUpEvents(schedule, now) {
   const last = new Map();
-  for (const o of occurrences(schedule, now, -1)) last.set(GROUP[o.e.action], o);
+  // كل منطقة مجموعة لوحدها
+  for (const o of occurrences(schedule, now, -1)) last.set(o.e.action === 'zone' ? `zone:${o.e.zone}` : GROUP[o.e.action], o);
   return [...last.values()].sort((a, b) => a.at - b.at).map((o) => o.e);
 }
 

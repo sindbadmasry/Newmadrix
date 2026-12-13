@@ -169,6 +169,14 @@ function render() {
         : h('p', { class: 'hint' }, 'مفيش مشاهد محفوظة. احفظ مشاهد في "بنك المشاهد" من الواجهة الكاملة.'),
     ),
 
+    show.zones.some((z) => z.on) ? h('section', { class: 'm-sec' },
+      h('h3', {}, '🔲 المناطق'),
+      show.zones.filter((z) => z.on).map((z) => h('label', { class: 'm-zone' }, h('span', { 'data-no-tr': '' }, z.name),
+        h('select', { onchange: (e) => { vibrate(); act({ type: 'setZone', id: z.id, key: 'place', value: +e.target.value }); } },
+          [[-1, tr('(بدون — من الخرج الرئيسي)')], ...show.storage.map((p, i) => (p ? [i, `${i + 1}. ${p.name}`] : null)).filter(Boolean)]
+            .map(([v, t]) => h('option', { value: v, selected: v === z.place ? true : null, 'data-no-tr': '' }, t))))),
+    ) : null,
+
     show.cues.length ? h('section', { class: 'm-sec' },
       h('h3', {}, '▶ قائمة التشغيل'),
       h('div', { class: 'm-row' },

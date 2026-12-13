@@ -20,6 +20,12 @@ export function newSegment(over = {}) {
   };
 }
 
+// منطقة جديدة: الافتراضي النص اللي تحت من الشاشة
+export function newZone(s, over = {}) {
+  const { w, h } = s.matrix;
+  return { id: uid(), name: `منطقة ${s.zones.length + 1}`, on: true, x: 0, y: Math.floor(h / 2), w, h: Math.max(1, h - Math.floor(h / 2)), place: -1, fade: 1, ...over };
+}
+
 export function createShow() {
   return {
     version: 1,
@@ -43,6 +49,7 @@ export function createShow() {
     presets: {}, // effect -> [{ name, params }]
     startup: { action: 'none', place: 0, output: false }, // البرنامج يعمل إيه أول ما يفتح
     schedule: [], // جدول المواعيد: شوف shared/schedule.js
+    zones: [], // مناطق منفصلة: كل منطقة جزء من الشاشة بيعرض مشهد من البنك لوحده
   };
 }
 
@@ -65,6 +72,7 @@ export function normalizeShow(s) {
   out.presets = s.presets && typeof s.presets === 'object' && !Array.isArray(s.presets) ? s.presets : {};
   out.startup = { ...d.startup, ...(s.startup || {}) };
   out.schedule = Array.isArray(s.schedule) ? s.schedule : [];
+  out.zones = Array.isArray(s.zones) ? s.zones : [];
   return out;
 }
 
@@ -72,7 +80,7 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 const findLayer = (s, deck, id) => s.decks[deck]?.layers.find((l) => l.id === id);
 
 // إجراءات تغيّر القيم فقط (لا تحتاج إعادة بناء الواجهة عند المرسِل)
-export const VALUE_ACTIONS = new Set(['setGlobal', 'setParam', 'setLayer', 'setSegment', 'setOutput', 'setCue', 'setInput', 'setTimeline', 'setTlEvent', 'setTransition', 'setSched']);
+export const VALUE_ACTIONS = new Set(['setGlobal', 'setParam', 'setLayer', 'setSegment', 'setOutput', 'setCue', 'setInput', 'setTimeline', 'setTlEvent', 'setTransition', 'setSched', 'setZone']);
 
 export function applyAction(s, a) {
   switch (a.type) {
@@ -112,6 +120,7 @@ export function applyAction(s, a) {
       if (a.key === 'action' && SCHED_ACTIONS.some(([k]) => k === a.value)) e.action = a.value;
       if (a.key === 'place') e.place = Math.max(0, Math.min(PLACES - 1, a.value | 0));
       if (a.key === 'fade') e.fade = Math.max(0, Math.min(60, Number(a.value) || 0));
+      if (a.key === 'zone') e.zone = String(a.value || '');
       if (a.key === 'days' && Array.isArray(a.value)) e.days = [...new Set(a.value.map((d) => d | 0).filter((d) => d >= 0 && d < 7))].sort();
       break;
     }
@@ -164,8 +173,34 @@ export function applyAction(s, a) {
       break;
     }
     case 'copyDeck':
+      // الأرقام الجديدة بتيجي مع الإجراء، علشان الواجهة والمحرّك يبقوا متفقين على نفس الطبقات
       s.decks[a.to] = clone(s.decks[a.from]);
-      s.decks[a.to].layers.forEach((l) => (l.id = uid()));
+      s.decks[a.to].layers.forEach((l, i) => (l.id = (Array.isArray(a.ids) && typeof a.ids[i] === 'string' && a.ids[i]) || `${l.id}${a.to}`));
+      break;
+    case 'importPlaces': { // مشاهد من ملف تاني بتتحط في الخانات الفاضية بالترتيب
+      for (const sc of (Array.isArray(a.scenes) ? a.scenes : [])) {
+        if (!sc || !Array.isArray(sc.layers)) continue;
+        const i = s.storage.findIndex((p) => !p);
+        if (i < 0) break;
+        s.storage[i] = { name: String(sc.name || `مشهد ${i + 1}`).slice(0, 60), layers: clone(sc.layers.filter((l) => l && EFFECTS[l.effect])) };
+      }
+      break;
+    }
+    case 'addZone':
+      if (s.zones.length < 16) s.zones.push(newZone(s, a.zone));
+      break;
+    case 'setZone': {
+      const z = s.zones.find((x) => x.id === a.id);
+      if (!z) break;
+      if (['x', 'y', 'w', 'h'].includes(a.key)) z[a.key] = Math.max(a.key === 'w' || a.key === 'h' ? 1 : 0, Math.min(1024, a.value | 0));
+      if (a.key === 'place') z.place = Math.max(-1, Math.min(PLACES - 1, a.value | 0));
+      if (a.key === 'fade') z.fade = Math.max(0, Math.min(60, Number(a.value) || 0));
+      if (a.key === 'on') z.on = !!a.value;
+      if (a.key === 'name') z.name = String(a.value || '').slice(0, 40);
+      break;
+    }
+    case 'removeZone':
+      s.zones = s.zones.filter((z) => z.id !== a.id);
       break;
     case 'savePlace':
       s.storage[a.place] = { name: a.name || `مشهد ${a.place + 1}`, layers: clone(s.decks[a.deck].layers) };

@@ -24,6 +24,7 @@ import { renderTest, TEST_MODES } from './engine/testpattern.js';
 import { discover } from './engine/discovery.js';
 import { BeatClock } from './engine/beat.js';
 import { Auth } from './engine/auth.js';
+import { ZoneRenderer } from './engine/zones.js';
 import { dueEvents, catchUpEvents } from './public/shared/schedule.js';
 
 // وضع العرض فقط: المسموح بس اللي مش بيغيّر حاجة (أو بيانات مشتقة زي صور النص)
@@ -71,6 +72,7 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
 
   // ---------- المحرّك ----------
   const mixer = new Mixer();
+  const zones = new ZoneRenderer();
   const output = new Output();
   let patch = buildPatch(show);
   let audio = { level: 0, bass: 0, mid: 0, treble: 0, bands: [] };
@@ -129,6 +131,7 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
       case 'cueStop': cue.active = false; break;
       case 'blackout': show.blackout = true; broadcastValue('blackout', true); break;
       case 'unblackout': show.blackout = false; broadcastValue('blackout', false); break;
+      case 'zone': if (show.zones.some((z) => z.id === e.zone)) engineAction({ type: 'setZone', id: e.zone, key: 'place', value: e.place | 0 }); break;
       case 'outputOn': case 'outputOff': engineAction({ type: 'setOutput', key: 'enabled', value: e.action === 'outputOn' }); break;
     }
     scheduleSave();
@@ -198,6 +201,7 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
     if (cue.active && (show.cueUnit === 'beats' ? beat.pos >= cue.nextBeat : t >= cue.nextAt)) cueStart(cue.index + 1);
 
     let frame = mixer.render(show, t, dt, audio, inputs, beat.state);
+    if (!show.freeze && show.zones.length) zones.apply(show, frame, t, dt, audio, inputs, beat.state, show.blackout ? 0 : show.master);
     if (test.mode !== 'off') {
       if (testFrame.length !== frame.length) testFrame = new Float32Array(frame.length);
       frame = renderTest(test, testFrame, patch, t);
