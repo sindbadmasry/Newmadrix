@@ -218,7 +218,8 @@ sudo sh standalone/install-pi.sh                 # تثبيت على Raspberry P
 node standalone/arabmatrix-player.js             # أو على أي جهاز عليه Node.js
 node standalone/arabmatrix-player.js --check E:\ # التأكد من الكارت
 ```
-فيه صفحة تحكم من الموبايل على المنفذ 8090، وأوامر OSC، ومواعيد، ورجوع للعرض الصح بعد انقطاع الكهربا.
+فيه صفحة تحكم من الموبايل على المنفذ 8090 (ومنها ترفع الكارت كملف zip من غير فلاشة)، وأوامر OSC، ومواعيد، ورجوع للعرض الصح بعد انقطاع الكهربا.
+كمان ينفع المشغّل يشتغل على **موبايل أندرويد قديم** بـ Termux: `sh standalone/install-termux.sh`.
 التفاصيل في [standalone/README.md](standalone/README.md).
 
 ## السكريبت (اصنع مؤثرك)

@@ -8,9 +8,14 @@
 //   node standalone/arabmatrix-player.js --check E:\      يتأكد من الكارت بس
 //   --automount     (Linux بصلاحية root) يركّب الفلاشات لوحده
 //   --web 8090      منفذ صفحة التحكم (0 = مقفولة) — بيغلب على اللي في الكارت
+//   --data <فولدر>  مكان الكارت اللي بيترفع من صفحة التحكم (الافتراضي ~/.arabmatrix-player)
+// الكارت المرفوع من صفحة التحكم بيتقدّم على الفلاشة، لحد ما يتمسح من نفس الصفحة.
 import { Output } from '../engine/output.js';
 import { OscServer } from '../engine/osc.js';
-import { CardPlayer, candidateRoots, findCards, cardDirIn, loadCard, automount } from './lib.js';
+import os from 'node:os';
+import path from 'node:path';
+import fs from 'node:fs';
+import { CardPlayer, candidateRoots, findCards, cardDirIn, loadCard, automount, installUploadedCard, localIps } from './lib.js';
 import { startWeb } from './web.js';
 import { recordingInfo } from '../engine/recorder.js';
 
@@ -40,6 +45,10 @@ if (flag('check')) {
 const output = new Output();
 const player = new CardPlayer({ output, log });
 const fixed = opt('card');
+const dataDir = path.resolve(opt('data') || path.join(os.homedir(), '.arabmatrix-player'));
+try { fs.mkdirSync(dataDir, { recursive: true }); } catch (e) { log(`data folder ${dataDir}: ${e.message}`); }
+const uploadedDir = () => cardDirIn(dataDir);
+let swapping = false;
 let current = null, web = null, webPort = -1, osc = null;
 
 function applyServices() {
@@ -47,9 +56,25 @@ function applyServices() {
   const wantWeb = opt('web') !== undefined ? Number(opt('web')) : c ? c.web.port : 8090;
   if (wantWeb !== webPort) {
     if (web) web.close();
-    web = wantWeb > 0 ? startWeb(player, { port: wantWeb, getPin: () => (player.card ? player.card.cfg.web.pin : ''), log }) : null;
+    web = wantWeb > 0 ? startWeb(player, {
+      port: wantWeb, log, tmpDir: dataDir,
+      getPin: () => (player.card ? player.card.cfg.web.pin : ''),
+      extra: () => ({ uploaded: !!(current && current.dir === uploadedDir()) }),
+      onUpload: async (zip) => {
+        swapping = true;
+        try {
+          const card = await installUploadedCard(zip, dataDir, { beforeSwap: () => { player.unload(); current = null; } });
+          await scan();
+          return { name: card.cfg.name };
+        } finally { swapping = false; }
+      },
+      onForget: () => { const d = uploadedDir(); if (d) { player.unload(); current = null; fs.rmSync(d, { recursive: true, force: true }); log('uploaded card removed'); scan().catch(() => {}); } },
+    }) : null;
     webPort = wantWeb;
-    if (web) log(`control page: http://<this device>:${wantWeb}/`);
+    if (web) {
+      const ips = localIps();
+      log(`control page: ${(ips.length ? ips : ['<this device>']).map((ip) => `http://${ip}:${wantWeb}/`).join('  ')}  (on this device: http://localhost:${wantWeb}/)`);
+    }
   }
   const wantOsc = c ? c.osc.port : 0;
   if (!osc) osc = new OscServer(({ address, args: a }) => {
@@ -64,9 +89,10 @@ function applyServices() {
   osc.setPort(wantOsc > 0, wantOsc);
 }
 
-async function scan() {
+async function scan(fromTimer = false) {
+  if (fromTimer && swapping) return;
   if (flag('automount')) await automount({ log });
-  const dir = fixed ? (cardDirIn(fixed) || (fixed.toUpperCase().endsWith('ARABMATRIX') ? fixed : null)) : findCards(candidateRoots())[0];
+  const dir = uploadedDir() || (fixed ? (cardDirIn(fixed) || (fixed.toUpperCase().endsWith('ARABMATRIX') ? fixed : null)) : findCards(candidateRoots())[0]);
   let stamp = null;
   try { if (dir) stamp = loadCard(dir).stamp; } catch (e) { if (!current || current.dir !== dir) log(`card at ${dir}: ${e.message}`); }
   if (!stamp) {
@@ -82,10 +108,10 @@ async function scan() {
   } catch (e) { log(`card error: ${e.message}`); }
 }
 
-log('ArabMatrix player started — waiting for a card (ARABMATRIX folder)…');
+log(`ArabMatrix player started (${process.platform}) — waiting for a card (ARABMATRIX folder), or upload one from the control page…`);
 applyServices();
 await scan();
-setInterval(() => { scan().catch((e) => log(e.message)); }, 3000);
+setInterval(() => { scan(true).catch((e) => log(e.message)); }, 3000);
 setInterval(() => player.tick(), 1000);
 const bye = () => { player.stop('exit'); setTimeout(() => { output.close(); process.exit(0); }, 400); };
 process.on('SIGINT', bye); process.on('SIGTERM', bye);

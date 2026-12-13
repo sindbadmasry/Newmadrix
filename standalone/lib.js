@@ -1,7 +1,9 @@
 // الوحدة 2: المشغّل المستقل — بيلاقي الكارت، ويشغّل قائمة التشغيل والمواعيد، ويبعت Art-Net / sACN
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { execFile } from 'node:child_process';
+import { extractZip } from '../engine/zip.js';
 import { RecPlayer } from '../engine/recorder.js';
 import { CARD_DIR, normCardConfig, cardDue, cardLastEvent } from '../public/shared/card.js';
 
@@ -12,6 +14,15 @@ const subdirs = (d) => { try { return fs.readdirSync(d, { withFileTypes: true })
 export function candidateRoots(platform = process.platform) {
   if (platform === 'win32') return 'DEFGHIJKLMNOPQRSTUVWXYZ'.split('').map((l) => `${l}:\\`);
   if (platform === 'darwin') return subdirs('/Volumes');
+  if (platform === 'android') { // موبايل أندرويد (Termux): الذاكرة الداخلية وفولدر التنزيلات وكارت الـ SD لو يتقري
+    const home = os.homedir();
+    return [
+      '/storage/emulated/0', '/storage/emulated/0/Download', '/sdcard', '/sdcard/Download',
+      path.join(home, 'storage', 'shared'), path.join(home, 'storage', 'downloads'),
+      ...subdirs('/storage').filter((d) => !/\/(emulated|self)$/.test(d)),
+      ...subdirs(path.join(home, 'storage')).filter((d) => /external/.test(d)),
+    ];
+  }
   return [
     '/boot/firmware', '/boot', // كارت نظام الـ Raspberry Pi نفسه (القسم اللي بيتفتح من ويندوز)
     '/run/arabmatrix', ...subdirs('/run/arabmatrix'),
@@ -51,6 +62,42 @@ export function loadCard(dir) {
   if (!cfg.items.length) throw new Error(`no playable shows (${problems.join(', ')})`);
   cfg.startItem = Math.min(cfg.startItem, cfg.items.length - 1);
   return { cfg, dir, stamp: `${dir}|${fs.statSync(file).mtimeMs}`, problems };
+}
+
+// ---------- كارت مرفوع من صفحة التحكم ----------
+// بيفك الـ zip في فولدر مؤقت، يتأكد إنه كارت سليم، وبعدين بيحطه مكان القديم في dataDir/ARABMATRIX
+function findCardIn(root, depth = 2) {
+  const d = cardDirIn(root);
+  if (d) return d;
+  if (fs.existsSync(path.join(root, 'config.json'))) return root; // الـ zip فيه محتوى الفولدر من غير الفولدر نفسه
+  if (depth > 0) for (const sub of subdirs(root)) { const x = findCardIn(sub, depth - 1); if (x) return x; }
+  return null;
+}
+
+export async function installUploadedCard(zipFile, dataDir, { beforeSwap = () => {} } = {}) {
+  const incoming = path.join(dataDir, '.incoming');
+  fs.rmSync(incoming, { recursive: true, force: true });
+  try {
+    await extractZip(zipFile, incoming);
+    const found = findCardIn(incoming);
+    if (!found) throw new Error('no ARABMATRIX card (config.json) in the zip');
+    const card = loadCard(found); // بيرمي خطأ لو الكارت بايظ
+    if (card.problems.length) throw new Error(`the card is incomplete: ${card.problems.join(', ')}`);
+    await beforeSwap();
+    const target = path.join(dataDir, CARD_DIR);
+    fs.rmSync(target, { recursive: true, force: true });
+    fs.renameSync(found, target);
+    return loadCard(target);
+  } finally {
+    fs.rmSync(incoming, { recursive: true, force: true });
+  }
+}
+
+// عناوين الجهاز على الشبكة (علشان نعرف نفتح صفحة التحكم). أندرويد الجديد ساعات بيمنعها.
+export function localIps() {
+  try {
+    return Object.values(os.networkInterfaces()).flat().filter((a) => a && a.family === 'IPv4' && !a.internal).map((a) => a.address);
+  } catch { return []; }
 }
 
 // ---------- تركيب الفلاشات تلقائيًا (Linux، بصلاحية root) ----------

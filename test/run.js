@@ -1530,7 +1530,7 @@ await test('recording: write/read round trip, timed playback, engine record + pl
 await test('card export (module 1) + standalone card player (module 2)', async () => {
   const { exportCard, planCard, copyCardTo } = await import('../engine/card.js');
   const { normCardConfig, cardDue, cardLastEvent, cardScheduleFrom } = await import('../public/shared/card.js');
-  const { CardPlayer, findCards, cardDirIn, loadCard } = await import('../standalone/lib.js');
+  const { CardPlayer, findCards, cardDirIn, loadCard, candidateRoots } = await import('../standalone/lib.js');
   const { readRecording, recordingInfo } = await import('../engine/recorder.js');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'am-card-'));
   let s = createShow();
@@ -1630,7 +1630,7 @@ await test('card export (module 1) + standalone card player (module 2)', async (
   const art = dgram.createSocket({ type: 'udp4', reuseAddr: true });
   const pk = []; art.on('message', (m) => { const p = parseArtDmx(m); if (p && p.universe === 2) pk.push([...p.data.subarray(0, 3)]); });
   await new Promise((res) => art.bind(6454, '127.0.0.1', res));
-  const d = spawn(process.execPath, [bin, '--card', dest, '--web', '18093'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const d = spawn(process.execPath, [bin, '--card', dest, '--web', '18093', '--data', path.join(dir, 'data')], { stdio: ['ignore', 'pipe', 'pipe'] });
   let dout = ''; d.stdout.on('data', (x) => { dout += x; }); d.stderr.on('data', (x) => { dout += x; });
   try {
     await new Promise((res) => setTimeout(res, 1000));
@@ -1650,7 +1650,48 @@ await test('card export (module 1) + standalone card player (module 2)', async (
     await new Promise((res) => setTimeout(res, 3300));
     assert.equal((await (await fetch('http://127.0.0.1:18093/status')).json()).card, null);
     assert.match(dout, /card removed/);
+    // رفع الكارت (zip) من صفحة التحكم — زي الموبايل
+    const up = await fetch('http://127.0.0.1:18093/upload', { method: 'POST', body: fs.readFileSync(r.zip) });
+    const upr = await up.json();
+    assert.ok(upr.ok, JSON.stringify(upr)); assert.equal(upr.name, 'حفلة/1');
+    let st2 = await (await fetch('http://127.0.0.1:18093/status')).json();
+    assert.equal(st2.card.name, 'حفلة/1'); assert.ok(st2.uploaded); assert.equal(st2.items.length, 3);
+    assert.ok(fs.existsSync(path.join(dir, 'data', 'ARABMATRIX', 'config.json')));
+    // zip بايظ: يرفضه والكارت القديم يفضل
+    const bad = await fetch('http://127.0.0.1:18093/upload', { method: 'POST', body: Buffer.from('not a zip at all') });
+    assert.equal(bad.status, 400); assert.match((await bad.json()).error, /zip/);
+    assert.equal((await (await fetch('http://127.0.0.1:18093/status')).json()).card.name, 'حفلة/1');
+    assert.equal((await fetch('http://127.0.0.1:18093/upload', { method: 'POST', body: 'x', headers: { origin: 'http://evil.example' } })).status, 403);
+    await fetch('http://127.0.0.1:18093/cmd?c=forget', { method: 'POST' });
+    await new Promise((res) => setTimeout(res, 300));
+    st2 = await (await fetch('http://127.0.0.1:18093/status')).json();
+    assert.equal(st2.card, null); assert.ok(!fs.existsSync(path.join(dir, 'data', 'ARABMATRIX')));
   } finally { d.kill(); art.close(); }
+  // فك zip مضغوط (deflate) زي اللي ويندوز بيعمله، ومسارات خطر بتتجاهل
+  const { extractZip, crc32 } = await import('../engine/zip.js');
+  const zlib = await import('node:zlib');
+  const mk = (files) => {
+    const locals = [], cds = []; let off = 0;
+    for (const [name, text] of files) {
+      const data = Buffer.from(text), comp = zlib.deflateRawSync(data), nb = Buffer.from(name);
+      const lh = Buffer.alloc(30); lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt16LE(0x800, 6); lh.writeUInt16LE(8, 8);
+      lh.writeUInt32LE(crc32(data), 14); lh.writeUInt32LE(comp.length, 18); lh.writeUInt32LE(data.length, 22); lh.writeUInt16LE(nb.length, 26);
+      const ch = Buffer.alloc(46); ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(20, 4); ch.writeUInt16LE(20, 6); ch.writeUInt16LE(0x800, 8); ch.writeUInt16LE(8, 10);
+      ch.writeUInt32LE(crc32(data), 16); ch.writeUInt32LE(comp.length, 20); ch.writeUInt32LE(data.length, 24); ch.writeUInt16LE(nb.length, 28); ch.writeUInt32LE(off, 42);
+      locals.push(lh, nb, comp); cds.push(ch, nb); off += 30 + nb.length + comp.length;
+    }
+    const cd = Buffer.concat(cds), e = Buffer.alloc(22);
+    e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(files.length, 8); e.writeUInt16LE(files.length, 10); e.writeUInt32LE(cd.length, 12); e.writeUInt32LE(off, 16);
+    return Buffer.concat([...locals, cd, e]);
+  };
+  const zf = path.join(dir, 'd.zip');
+  fs.writeFileSync(zf, mk([['حفلة/ARABMATRIX/config.json', '{"a":1}'.repeat(50)], ['../evil.txt', 'x'], ['/abs.txt', 'x'], ['C:/win.txt', 'x']]));
+  const xo = path.join(dir, 'x', 'out');
+  assert.equal(await extractZip(zf, xo), 1);
+  assert.equal(fs.readFileSync(path.join(xo, 'حفلة', 'ARABMATRIX', 'config.json'), 'utf8'), '{"a":1}'.repeat(50));
+  assert.ok(!fs.existsSync(path.join(dir, 'x', 'evil.txt')));
+  // أندرويد: بيدوّر في ذاكرة الموبايل
+  assert.ok(candidateRoots('android').includes('/storage/emulated/0'));
 });
 
 console.log(`\n${passed} اختبار ناجح`);

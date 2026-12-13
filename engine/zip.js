@@ -63,3 +63,67 @@ export async function writeZip(dir, outFile) {
   await new Promise((res, rej) => { out.end(res); out.on('error', rej); });
   return { files: files.length, size: offset + cd.length + 22 };
 }
+
+// ---------- فك ملف zip (للكارت اللي بيترفع من صفحة المشغّل) ----------
+// بيدعم "من غير ضغط" و deflate (لو حد فك الكارت وضغطه تاني بويندوز). مش بيدعم zip64 ولا التشفير.
+const safeEntry = (name) => {
+  const parts = name.replace(/\\/g, '/').split('/').filter((p) => p && p !== '.');
+  if (!parts.length || parts.includes('..') || /^[a-zA-Z]:/.test(parts[0]) || name.startsWith('/')) return null;
+  return parts;
+};
+
+export async function extractZip(file, outDir, { maxBytes = 8 * 1024 ** 3, maxFiles = 5000 } = {}) {
+  const zlib = await import('node:zlib');
+  const { pipeline } = await import('node:stream/promises');
+  const { Transform } = await import('node:stream');
+  const fd = fs.openSync(file, 'r');
+  try {
+    const size = fs.fstatSync(fd).size;
+    const tailLen = Math.min(size, 65557);
+    const tail = Buffer.alloc(tailLen);
+    fs.readSync(fd, tail, 0, tailLen, size - tailLen);
+    let eocd = -1;
+    for (let i = tailLen - 22; i >= 0; i--) if (tail.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+    if (eocd < 0) throw new Error('not a zip file');
+    const count = tail.readUInt16LE(eocd + 10), cdSize = tail.readUInt32LE(eocd + 12), cdOff = tail.readUInt32LE(eocd + 16);
+    if (count === 0xffff || cdOff === 0xffffffff) throw new Error('zip64 is not supported');
+    if (count > maxFiles) throw new Error('too many files in the zip');
+    const cd = Buffer.alloc(cdSize);
+    fs.readSync(fd, cd, 0, cdSize, cdOff);
+    const entries = [];
+    let total = 0;
+    for (let p = 0, k = 0; k < count; k++) {
+      if (cd.readUInt32LE(p) !== 0x02014b50) throw new Error('bad zip directory');
+      const flags = cd.readUInt16LE(p + 8), method = cd.readUInt16LE(p + 10);
+      const comp = cd.readUInt32LE(p + 20), usize = cd.readUInt32LE(p + 24);
+      const nl = cd.readUInt16LE(p + 28), el = cd.readUInt16LE(p + 30), cl = cd.readUInt16LE(p + 32);
+      const local = cd.readUInt32LE(p + 42);
+      const name = cd.toString(flags & 0x800 ? 'utf8' : 'latin1', p + 46, p + 46 + nl);
+      p += 46 + nl + el + cl;
+      if (flags & 1) throw new Error('encrypted zip files are not supported');
+      const parts = safeEntry(name);
+      if (!parts) continue;
+      if (name.endsWith('/')) { entries.push({ dir: true, parts }); continue; }
+      if (method !== 0 && method !== 8) throw new Error(`unsupported zip compression (${method})`);
+      total += usize;
+      if (total > maxBytes) throw new Error('the zip is too big');
+      entries.push({ parts, method, comp, usize, local });
+    }
+    fs.mkdirSync(outDir, { recursive: true });
+    for (const e of entries) {
+      const dest = path.join(outDir, ...e.parts);
+      if (e.dir) { fs.mkdirSync(dest, { recursive: true }); continue; }
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      const lh = Buffer.alloc(30);
+      fs.readSync(fd, lh, 0, 30, e.local);
+      if (lh.readUInt32LE(0) !== 0x04034b50) throw new Error('bad zip entry');
+      const start = e.local + 30 + lh.readUInt16LE(26) + lh.readUInt16LE(28);
+      if (!e.comp) { fs.writeFileSync(dest, ''); continue; }
+      let seen = 0;
+      const guard = new Transform({ transform(c, _, cb) { seen += c.length; cb(seen > e.usize ? new Error('zip entry larger than declared') : null, c); } });
+      const src = fs.createReadStream(file, { start, end: start + e.comp - 1 });
+      await pipeline(src, ...(e.method === 8 ? [zlib.createInflateRaw()] : []), guard, fs.createWriteStream(dest));
+    }
+    return entries.filter((e) => !e.dir).length;
+  } finally { fs.closeSync(fd); }
+}
