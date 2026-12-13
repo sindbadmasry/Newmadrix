@@ -9,6 +9,7 @@
     "start": "node server.js",
     "test": "node test/run.js",
     "play": "node player.js",
+    "card-player": "node standalone/arabmatrix-player.js",
     "app": "electron .",
     "icon": "node build/make-icon.js",
     "dist": "electron-builder --win --x64 --publish never"

@@ -118,6 +118,11 @@ ipcMain.handle('pm:startup:get', () => ({
   autostart: autostartSupported() ? app.getLoginItemSettings(loginOpts()).openAtLogin : false,
   minimized: !!settings.minimized,
 }));
+// اختيار الكارت أو الفلاشة لتصدير التشغيل المستقل
+ipcMain.handle('pm:pickFolder', async () => {
+  const r = await dialog.showOpenDialog(win, { title: lang === 'en' ? 'Choose the SD card or USB stick' : 'اختار الكارت أو الفلاشة', properties: ['openDirectory', 'createDirectory'] });
+  return r.canceled || !r.filePaths.length ? null : r.filePaths[0];
+});
 ipcMain.handle('pm:startup:set', (_e, v = {}) => {
   if ('minimized' in v) saveSettings({ minimized: !!v.minimized });
   if ('autostart' in v && autostartSupported()) app.setLoginItemSettings({ ...loginOpts(), openAtLogin: !!v.autostart });

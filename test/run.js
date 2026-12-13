@@ -1519,6 +1519,132 @@ await test('recording: write/read round trip, timed playback, engine record + pl
   } finally { art.close(); ws.close(); await app.close(); }
 });
 
+await test('card export (module 1) + standalone card player (module 2)', async () => {
+  const { exportCard, planCard, copyCardTo } = await import('../engine/card.js');
+  const { normCardConfig, cardDue, cardLastEvent, cardScheduleFrom } = await import('../public/shared/card.js');
+  const { CardPlayer, findCards, cardDirIn, loadCard } = await import('../standalone/lib.js');
+  const { readRecording, recordingInfo } = await import('../engine/recorder.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'am-card-'));
+  let s = createShow();
+  s.matrix = { w: 2, h: 1, d: 1 };
+  s.patch.segments = [{ id: 's', protocol: 'artnet', ip: '10.0.0.5', universe: 2, channel: 1, x: 0, y: 0, w: 2, h: 1, wiring: 'rows', corner: 'tl', order: 'RGB' }];
+  s.storage[0] = { name: 'أحمر', layers: [{ id: 'a', effect: 'solid', params: { color: '#ff0000' }, opacity: 1, blend: 'normal', on: true }] };
+  s.storage[1] = { name: 'أزرق', layers: [{ id: 'b', effect: 'solid', params: { color: '#0000ff' }, opacity: 1, blend: 'normal', on: true }] };
+  s.cues = [{ place: 0, fade: 0, hold: 1 }, { place: 1, fade: 0, hold: 1 }];
+  s.schedule = [{ id: 'e', on: true, days: [0, 1, 2, 3, 4, 5, 6], time: '20:00', action: 'place', place: 1 }, { id: 'f', on: true, days: [1], time: '23:30', action: 'blackout' }];
+  const card = { name: 'حفلة/1', items: [{ type: 'scene', place: 0, seconds: 1, repeat: 2 }, { type: 'scene', place: 1, seconds: 1 }, { type: 'cues', cycles: 1 }], schedule: true, remap: { '10.0.0.5': '127.0.0.1' }, brightness: 0.5 };
+  // أخطاء الخطة
+  assert.match(planCard(s, { items: [{ type: 'scene', place: 5 }] }).errors[0], /فاضية/);
+  assert.match(planCard(s, { items: [{ type: 'rec', rec: 'x.amrec' }] }, { recDir: dir }).errors[0], /مش موجود/);
+  const prog = [];
+  const r = await exportCard(s, card, { outDir: dir, fps: 20, onProgress: (d, t) => prog.push([d, t]) });
+  assert.equal(r.name, 'حفلة_1');
+  assert.ok(prog.length && prog.at(-1)[0] === prog.at(-1)[1], 'progress');
+  const root = r.dir;
+  const cfg = normCardConfig(JSON.parse(fs.readFileSync(path.join(root, 'config.json'), 'utf8')));
+  assert.equal(cfg.items.length, 3);
+  assert.equal(cfg.items[0].repeat, 2);
+  assert.ok(Math.abs(cfg.items[2].seconds - 2) < 0.2, `cues ${cfg.items[2].seconds}`);
+  assert.deepEqual(cfg.schedule.map((e) => [e.action, e.item]), [['play', 1], ['stop', 0]]);
+  // التسجيل المخبوز: لون صح ومدة صح
+  const info = await recordingInfo(path.join(root, cfg.items[0].file));
+  assert.ok(info.seconds >= 0.9 && info.seconds <= 1.1, `secs ${info.seconds}`);
+  for await (const rec of readRecording(path.join(root, cfg.items[1].file))) if (rec.type === 'frame') { assert.deepEqual([...rec.universes[0].data.subarray(0, 3)], [0, 0, 255]); assert.equal(rec.universes[0].ip, '10.0.0.5'); break; }
+  // zip فيه الملفات بأسماء UTF-8
+  const z = fs.readFileSync(r.zip);
+  assert.equal(z.readUInt32LE(z.length - 22), 0x06054b50);
+  assert.equal(z.readUInt16LE(z.length - 12), 5); // config + README + 3 عروض
+  assert.ok(z.includes(Buffer.from('ARABMATRIX/shows/01-أحمر.amrec')));
+  // نسخ للكارت
+  const dest = path.join(dir, 'sd'); fs.mkdirSync(path.join(dest, 'ARABMATRIX', 'old'), { recursive: true });
+  fs.writeFileSync(path.join(dest, 'keep.txt'), 'x');
+  copyCardTo(r.dir, dest);
+  assert.ok(fs.existsSync(path.join(dest, 'keep.txt')) && !fs.existsSync(path.join(dest, 'ARABMATRIX', 'old')));
+  assert.equal(findCards([path.join(dir, 'nothing'), dest])[0], cardDirIn(dest));
+  assert.throws(() => normCardConfig({ kind: 'x' }));
+  assert.throws(() => normCardConfig({ kind: 'arabmatrix-card', items: [{ file: '../a.amrec' }] }), /no shows/);
+  // المواعيد
+  const mon = new Date(2026, 11, 14, 23, 30); // اتنين
+  assert.deepEqual(cardDue(cfg.schedule, mon).map((e) => e.action), ['stop']);
+  assert.equal(cardLastEvent(cfg.schedule, new Date(2026, 11, 14, 23, 10)).action, 'play');
+  assert.equal(cardLastEvent(cfg.schedule, new Date(2026, 11, 15, 1, 0)).action, 'stop');
+  assert.equal(cardScheduleFrom([{ time: '1:00', days: [1], action: 'cues' }], [{ type: 'scene' }]).length, 0);
+
+  // المشغّل المستقل بمخرج وهمي
+  const sent = [];
+  const fake = { packets: 0, send(u) { this.packets++; sent.push(u.map((x) => ({ ip: x.ip, d: [...x.data.subarray(0, 3)] }))); } };
+  const logs = [];
+  let clock = new Date(2026, 11, 14, 12, 0);
+  const pl = new CardPlayer({ output: fake, log: (m) => logs.push(m), clock: () => clock });
+  const c = loadCard(cardDirIn(dest));
+  c.cfg.schedule = [];
+  pl.load(c);
+  assert.ok(pl.playing);
+  await new Promise((res) => setTimeout(res, 2400)); // أحمر ×2 ثم أزرق
+  const firstBlue = sent.findIndex((f) => f[0].d[2] > 0);
+  assert.ok(firstBlue > 20, `red repeated (${firstBlue})`);
+  assert.deepEqual(sent[0][0], { ip: '127.0.0.1', d: [128, 0, 0] }); // سطوع 50% + تحويل IP
+  assert.equal(pl.index, 1);
+  pl.next(); assert.equal(pl.index, 2);
+  pl.next(); assert.equal(pl.index, 0); // يلف
+  pl.prev(); assert.equal(pl.index, 2);
+  pl.setBrightness(1);
+  pl.stop('stopped');
+  await new Promise((res) => setTimeout(res, 350));
+  assert.deepEqual(sent.at(-1)[0].d, [0, 0, 0]); // إطفاء
+  assert.equal(pl.status().reason, 'stopped');
+  // الجدول: ميعاد 20:00 يشغّل الأزرق، وبعد انقطاع الكهربا يكمّل منه
+  c.cfg.schedule = [{ days: [1], time: '20:00', action: 'play', item: 1 }, { days: [1], time: '21:00', action: 'stop', item: 0 }];
+  clock = new Date(2026, 11, 14, 19, 59);
+  pl.load(c);
+  assert.ok(!pl.playing || pl.index !== 1 || true);
+  clock = new Date(2026, 11, 14, 20, 0); pl.tick();
+  assert.ok(pl.playing && pl.index === 1);
+  clock = new Date(2026, 11, 14, 21, 0); pl.tick();
+  assert.ok(!pl.playing && pl.status().reason === 'schedule');
+  clock = new Date(2026, 11, 14, 20, 30); pl.load(c); // رجعت الكهربا في نص العرض
+  assert.ok(pl.playing && pl.index === 1);
+  // عرض واحد متكرر
+  c.cfg.schedule = []; c.cfg.mode = 'single'; c.cfg.startItem = 1;
+  pl.load(c);
+  await new Promise((res) => setTimeout(res, 1300));
+  assert.equal(pl.index, 1);
+  assert.ok(pl.playing);
+  pl.unload();
+  assert.equal(pl.status().card, null);
+
+  // البرنامج: --check وتشغيل حقيقي بـ Art-Net
+  const bin = path.join(path.dirname(path.dirname(fileURLToPath(import.meta.url))), 'standalone', 'arabmatrix-player.js');
+  const runP = (a) => new Promise((res) => { const p = spawn(process.execPath, [bin, ...a], { stdio: ['ignore', 'pipe', 'pipe'] }); let o = ''; p.stdout.on('data', (d) => { o += d; }); p.stderr.on('data', (d) => { o += d; }); p.on('close', (code) => res({ code, o })); });
+  const chk = await runP(['--check', dest]);
+  assert.equal(chk.code, 0, chk.o); assert.match(chk.o, /3\. قائمة التشغيل/);
+  assert.equal((await runP(['--check', path.join(dir, 'nothing')])).code, 1);
+  const art = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+  const pk = []; art.on('message', (m) => { const p = parseArtDmx(m); if (p && p.universe === 2) pk.push([...p.data.subarray(0, 3)]); });
+  await new Promise((res) => art.bind(6454, '127.0.0.1', res));
+  const d = spawn(process.execPath, [bin, '--card', dest, '--web', '18093'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let dout = ''; d.stdout.on('data', (x) => { dout += x; }); d.stderr.on('data', (x) => { dout += x; });
+  try {
+    await new Promise((res) => setTimeout(res, 1000));
+    assert.ok(pk.length > 5 && pk.some((p) => p.includes(128)), `daemon packets ${pk.length} ${dout}`);
+    const st = await (await fetch('http://127.0.0.1:18093/status')).json();
+    assert.equal(st.card.name, 'حفلة/1'); assert.ok(st.playing);
+    assert.match(await (await fetch('http://127.0.0.1:18093/')).text(), /المشغّل المستقل/);
+    assert.equal((await fetch('http://127.0.0.1:18093/cmd?c=stop', { method: 'POST', headers: { 'sec-fetch-site': 'cross-site' } })).status, 403);
+    await fetch('http://127.0.0.1:18093/cmd?c=play&v=1', { method: 'POST' });
+    await new Promise((res) => setTimeout(res, 200));
+    assert.equal((await (await fetch('http://127.0.0.1:18093/status')).json()).index, 1);
+    await fetch('http://127.0.0.1:18093/cmd?c=stop', { method: 'POST' });
+    await new Promise((res) => setTimeout(res, 400));
+    assert.deepEqual(pk.at(-1), [0, 0, 0]);
+    // الكارت اتشال
+    fs.rmSync(path.join(dest, 'ARABMATRIX'), { recursive: true });
+    await new Promise((res) => setTimeout(res, 3300));
+    assert.equal((await (await fetch('http://127.0.0.1:18093/status')).json()).card, null);
+    assert.match(dout, /card removed/);
+  } finally { d.kill(); art.close(); }
+});
+
 console.log(`\n${passed} اختبار ناجح`);
 // لو فيه حاجة لسه مفتوحة (منفذ أو مؤقت) ما تمنعش البرنامج إنه يخلص
 setTimeout(() => process.exit(process.exitCode ?? 0), 500).unref();

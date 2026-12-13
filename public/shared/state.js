@@ -1,6 +1,7 @@
 // حالة العرض + الإجراءات — نفس الكود يعمل في المحرّك وفي الواجهة
 import { EFFECTS, defaultParams, TRANSITIONS } from './effects.js';
 import { normMap, normFilters, normDepth } from './layerfx.js';
+import { normCard } from './card.js';
 import { SCHED_ACTIONS, STARTUP_ACTIONS, newSchedEvent, parseTime } from './schedule.js';
 
 export const PLACES = 48;
@@ -53,6 +54,7 @@ export function createShow() {
     zones: [], // مناطق منفصلة: كل منطقة جزء من الشاشة بيعرض مشهد من البنك لوحده
     video: { file: '', on: true, loop: true, rate: 1 }, // فيديو المحرّك (ملف في مجلد media)
     remote: { osc: false, oscPort: 8000 }, // التحكم عن بعد بـ OSC
+    card: normCard({}), // إعدادات تصدير كارت التشغيل المستقل
   };
 }
 
@@ -78,6 +80,7 @@ export function normalizeShow(s) {
   out.zones = Array.isArray(s.zones) ? s.zones : [];
   out.video = normVideo({ ...d.video, ...(s.video || {}) });
   out.remote = { ...d.remote, ...(s.remote || {}) };
+  out.card = normCard(s.card);
   return out;
 }
 
@@ -89,7 +92,7 @@ export const normVideo = (v) => ({
 const findLayer = (s, deck, id) => s.decks[deck]?.layers.find((l) => l.id === id);
 
 // إجراءات تغيّر القيم فقط (لا تحتاج إعادة بناء الواجهة عند المرسِل)
-export const VALUE_ACTIONS = new Set(['setGlobal', 'setParam', 'setLayer', 'setSegment', 'setOutput', 'setCue', 'setInput', 'setTimeline', 'setTlEvent', 'setTransition', 'setSched', 'setZone', 'setLayerMap', 'setLayerDepth']);
+export const VALUE_ACTIONS = new Set(['setGlobal', 'setParam', 'setLayer', 'setSegment', 'setOutput', 'setCue', 'setInput', 'setTimeline', 'setTlEvent', 'setTransition', 'setSched', 'setZone', 'setLayerMap', 'setLayerDepth', 'setCard']);
 
 export function applyAction(s, a) {
   switch (a.type) {
@@ -159,6 +162,9 @@ export function applyAction(s, a) {
       if (l) l.map = normMap(a.map);
       break;
     }
+    case 'setCard':
+      s.card = normCard(a.card);
+      break;
     case 'setRemote':
       if (a.key === 'osc') s.remote.osc = !!a.value;
       if (a.key === 'oscPort') s.remote.oscPort = Math.max(1, Math.min(65535, a.value | 0)) || 8000;

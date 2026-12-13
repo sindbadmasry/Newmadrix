@@ -21,6 +21,7 @@ function universeLabel(x) {
 import { ArtnetInput } from './engine/input.js';
 import { OscServer } from './engine/osc.js';
 import { RecWriter, RecPlayer } from './engine/recorder.js';
+import { exportCard, planCard, copyCardTo, safeName } from './engine/card.js';
 import { touchesScript } from './engine/script.js';
 import { renderTest, TEST_MODES } from './engine/testpattern.js';
 import { discover } from './engine/discovery.js';
@@ -68,6 +69,8 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
   const auth = new Auth(authFile || path.join(path.dirname(showFile), 'auth.json'));
   const mediaDir = path.join(path.dirname(showFile), 'media');
   const recDir = path.join(path.dirname(showFile), 'recordings');
+  const exportDir = path.join(path.dirname(showFile), 'exports');
+  const cardJob = { running: false, last: null };
   const listRecs = () => {
     try {
       return fs.readdirSync(recDir).filter((n) => n.endsWith('.amrec') && recName(n) === n)
@@ -482,6 +485,14 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
       req.on('error', () => fs.rm(tmp, () => {}));
       return;
     }
+    if (url.startsWith('/exports/')) {
+      if (!allowed()) { res.writeHead(401); return res.end(); }
+      const raw = url.slice(9), name = safeName(raw.replace(/\.zip$/, ''));
+      const file = path.join(exportDir, `${name}.zip`);
+      if (`${name}.zip` !== raw || !fs.existsSync(file)) { res.writeHead(404); return res.end('not found'); }
+      res.writeHead(200, { 'content-type': 'application/zip', 'content-length': fs.statSync(file).size, 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}.zip` });
+      return fs.createReadStream(file).pipe(res);
+    }
     if (url.startsWith('/recordings/')) {
       if (!allowed()) { res.writeHead(401); return res.end(); }
       const name = recName(url.slice(12));
@@ -623,6 +634,29 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
         if (m.cmd === 'recDelete') {
           const name = recName(m.name);
           if (name && name !== rec.name && name !== rec.playName) fs.rm(path.join(recDir, name), { force: true }, sendRec);
+        }
+        if (m.cmd === 'cardPlan') {
+          const p = planCard(show, show.card, { recDir, bpm: beat.bpm });
+          const ips = [...new Set(patch.universes.filter((u) => u.protocol === 'artnet' || u.protocol === 'sacn' || u.protocol === 'ddp').map((u) => u.ip || ''))];
+          ws.send(JSON.stringify({ type: 'cardPlan', errors: p.errors, items: p.items.map((it) => ({ label: it.label, seconds: it.seconds })), ips, serial: patch.universes.some((u) => u.protocol === 'usbdmx' || u.protocol === 'opendmx'), last: cardJob.last, running: cardJob.running }));
+        }
+        if (m.cmd === 'cardExport') {
+          if (cardJob.running) return ws.send(JSON.stringify({ type: 'error', message: 'فيه تصدير شغال دلوقتي' }));
+          const dest = ws.isLocal && typeof m.dest === 'string' && m.dest.trim() ? m.dest.trim() : null;
+          cardJob.running = true;
+          let lastSent = 0;
+          broadcast({ type: 'cardProgress', done: 0, total: 1 });
+          exportCard(show, show.card, {
+            outDir: exportDir, recDir, fps: Math.max(10, Math.min(60, show.fps | 0 || 40)), bpm: beat.bpm,
+            onProgress: (done, total) => { const t = Date.now(); if (t - lastSent > 250 || done >= total) { lastSent = t; broadcast({ type: 'cardProgress', done, total }); } },
+          }).then((r) => {
+            let written = null;
+            if (dest) written = copyCardTo(r.dir, dest);
+            cardJob.last = { name: r.name, zip: `/exports/${encodeURIComponent(r.name)}.zip`, zipSize: r.zipSize, items: r.items, written, at: Date.now() };
+            broadcast({ type: 'cardDone', ...cardJob.last });
+          }).catch((e) => {
+            broadcast({ type: 'cardDone', error: e.message });
+          }).finally(() => { cardJob.running = false; });
         }
         if (m.cmd === 'videoRestart') broadcast({ type: 'videoRestart' });
         if (m.cmd === 'autoFade') startFade(show.crossfader < 0.5 ? 1 : 0, Number(m.dur) || 0);

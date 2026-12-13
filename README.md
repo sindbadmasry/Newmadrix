@@ -208,6 +208,19 @@ node player.js show.amrec --info   # المدة وعدد اليونيفرسات
 ```
 المشغّل محتاج الملفات `player.js` و `engine/` و `package.json`، ونفّذ `npm install --omit=dev` مرة واحدة.
 
+## كارت التشغيل المستقل (SD / فلاشة → Art-Net)
+تبويب **💾 كارت مستقل**: بتختار العروض (مشاهد من البنك بمدة، قائمة التشغيل، أو تسجيلات)، وطريقة التشغيل والسطوع والمواعيد، وعناوين الكونترولرات على الموقع.
+البرنامج بيحسب كل عرض فريم فريم ويطلّع فولدر `ARABMATRIX` (ملف zip أو كتابة على الكارت مباشرة).
+
+الكارت بيتحط في **المشغّل المستقل**، زي Raspberry Pi، اللي بيشغّل العروض لوحده ويبعتها Art-Net / sACN / DDP / USB-DMX للكونترولرات:
+```bash
+sudo sh standalone/install-pi.sh                 # تثبيت على Raspberry Pi (يشتغل مع كل تشغيل للجهاز)
+node standalone/arabmatrix-player.js             # أو على أي جهاز عليه Node.js
+node standalone/arabmatrix-player.js --check E:\ # التأكد من الكارت
+```
+فيه صفحة تحكم من الموبايل على المنفذ 8090، وأوامر OSC، ومواعيد، ورجوع للعرض الصح بعد انقطاع الكهربا.
+التفاصيل في [standalone/README.md](standalone/README.md).
+
 ## السكريبت (اصنع مؤثرك)
 أضف طبقة **"سكريبت (برمجة)"** واكتب كود JavaScript بيتنفّذ لكل بكسل ويرجّع لونه:
 
@@ -334,6 +347,9 @@ engine/zones.js           رسم المناطق المنفصلة
 engine/osc.js             استقبال OSC
 engine/recorder.js        تسجيل الخرج وتشغيله (.amrec)
 player.js                 المشغّل المستقل للتسجيلات (من غير واجهة)
+engine/card.js            تصدير كارت التشغيل المستقل (engine/bake.js بيحسب العروض، engine/zip.js)
+public/shared/card.js     شكل الكارت وإعداداته ومواعيده (مشترك مع المشغّل)
+standalone/               المشغّل المستقل للكارت (Raspberry Pi) وصفحة التحكم وسكريبت التثبيت
 public/shared/layerfx.js  مكان الطبقة، الفلاتر، والعمق في 3D
 public/shared/fixtures.js مكتبة الأجهزة وترتيب القنوات
 public/shared/ltc.js      فك (وتوليد) إشارة LTC

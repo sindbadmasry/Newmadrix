@@ -3,6 +3,7 @@ import { EFFECTS, BLENDS, BEAT_MODES, TRANSITIONS, SCRIPT_SAMPLE_EN } from './sh
 import { applyAction, VALUE_ACTIONS, PLACES, uid, createShow, newLayer } from './shared/state.js';
 import { createVideoSource, createEnginePlayer } from './video.js';
 import { REMOTE_HELP } from './shared/remote.js';
+import { CARD_ITEM_TYPES, CARD_MODES, normCard } from './shared/card.js';
 import { createMidi, midiTargets, describe as describeMidi } from './midi.js';
 import { createPatchUI } from './patch-ui.js';
 import { createAudio } from './audio.js';
@@ -77,6 +78,14 @@ function connect() {
     else if (m.type === 'media') { ui.media = m.list; if (ui.tab === 'layers') scheduleRender(); }
     else if (m.type === 'videoRestart') enginePlayer.restart();
     else if (m.type === 'tc') timeline.onEngineTc(m);
+    else if (m.type === 'cardPlan') { ui.cardPlan = m; if (m.running) ui.cardProg = ui.cardProg || { done: 0, total: 1 }; if (ui.tab === 'card') scheduleRender(); }
+    else if (m.type === 'cardProgress') { ui.cardProg = m; const el = $('#cardProg'); if (el && ui.tab === 'card') { el.value = m.done / Math.max(1, m.total); } else if (ui.tab === 'card') scheduleRender(); }
+    else if (m.type === 'cardDone') {
+      ui.cardProg = null;
+      if (m.error) toast(tr('تعذّر التصدير: ') + String(m.error).split('\n').map((x) => tr(x)).join(' · '));
+      else { if (ui.cardPlan) ui.cardPlan.last = m; toast(m.written ? tr('الكارت جاهز ✔') : tr('الكارت جاهز للتنزيل ✔')); }
+      if (ui.tab === 'card') renderAll();
+    }
     else if (m.type === 'rec') {
       const changed = !ui.rec || JSON.stringify(ui.rec.list) !== JSON.stringify(m.list) || !!ui.rec.recording !== !!m.recording || !!ui.rec.playing !== !!m.playing;
       ui.rec = m;
@@ -133,6 +142,7 @@ function send(msg) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg))
 function act(a, rerender) {
   show = applyAction(show, a);
   if (a.type === 'setVideo') enginePlayer.sync();
+  if (a.type === 'setCard' && ui.cardPlan) ui.cardPlan.stale = true;
   send({ type: 'action', action: a });
   if (rerender ?? !VALUE_ACTIONS.has(a.type)) renderAll();
   else updateTop();
@@ -300,7 +310,7 @@ function renderAll() {
   updateTop();
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === ui.tab));
   const panel = $('#panel');
-  panel.replaceChildren(({ layers: renderLayers, storage: renderStorage, cues: renderCues, timeline: timeline.render, patch: patchUI.render, auto: renderAuto, settings: renderSettings })[ui.tab]());
+  panel.replaceChildren(({ layers: renderLayers, storage: renderStorage, cues: renderCues, timeline: timeline.render, patch: patchUI.render, auto: renderAuto, card: renderCard, settings: renderSettings })[ui.tab]());
   ensureBitmaps();
 }
 
@@ -754,6 +764,91 @@ function describeEvent(e) {
   const name = tr(SCHED_ACTIONS.find(([k]) => k === e.action)?.[1] || '');
   if (e.action === 'zone') return `${name}: ${show.zones.find((z) => z.id === e.zone)?.name || '?'} ← ${show.storage[e.place]?.name || `${e.place + 1}`}`;
   return e.action === 'place' ? `${name}: ${show.storage[e.place]?.name || `${e.place + 1}`}` : name;
+}
+
+// ---------- كارت التشغيل المستقل (الوحدة 1: التصدير) ----------
+const fmtDur = (s) => (s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}` : `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`);
+function renderCard() {
+  const c = normCard(show.card), setC = (patch, rerender = true) => act({ type: 'setCard', card: { ...c, ...patch } }, rerender);
+  const setItem = (i, patch, rerender = true) => setC({ items: c.items.map((x, j) => (j === i ? { ...x, ...patch } : x)) }, rerender);
+  const plan = ui.cardPlan;
+  if (!plan || plan.stale) setTimeout(() => send({ type: 'cmd', cmd: 'cardPlan' }), 0);
+  const recs = (ui.rec && ui.rec.list) || [];
+  if (!ui.rec) setTimeout(() => send({ type: 'cmd', cmd: 'recList' }), 0);
+  const filled = show.storage.map((p, i) => (p ? i : -1)).filter((i) => i >= 0);
+  const rows = c.items.map((it, i) => h('tr', {},
+    h('td', {}, `${i + 1}`),
+    h('td', {}, h('select', { onchange: (e) => setItem(i, { type: e.target.value }) }, opts(CARD_ITEM_TYPES, it.type))),
+    h('td', {}, it.type === 'scene' ? h('select', { onchange: (e) => setItem(i, { place: +e.target.value }) }, opts(placeOptions(), it.place))
+      : it.type === 'rec' ? h('select', { onchange: (e) => setItem(i, { rec: e.target.value }) }, opts([['', tr('اختار تسجيل')], ...recs.map((r) => [r.name, r.name])], it.rec))
+        : h('span', { class: 'muted' }, tr(`${show.cues.length} خطوة`))),
+    h('td', {}, it.type === 'scene' ? h('input', { type: 'number', min: 1, max: 21600, value: it.seconds, style: 'width:80px', onchange: (e) => setItem(i, { seconds: +e.target.value }) })
+      : it.type === 'cues' ? h('label', {}, h('input', { type: 'number', min: 1, max: 100, value: it.cycles, style: 'width:60px', onchange: (e) => setItem(i, { cycles: +e.target.value }) }), ' ', tr('لفّة'))
+        : h('span', { class: 'muted' }, '—')),
+    h('td', {}, h('input', { type: 'number', min: 0, max: 1000, value: it.repeat, style: 'width:60px', title: tr('0 = بلا نهاية'), onchange: (e) => setItem(i, { repeat: +e.target.value }) })),
+    h('td', {}, h('input', { type: 'text', value: it.name, placeholder: tr('الاسم (اختياري)'), style: 'width:140px', onchange: (e) => setItem(i, { name: e.target.value }) })),
+    h('td', {},
+      h('button', { class: 'small', disabled: i === 0, onclick: () => { const L = [...c.items]; [L[i - 1], L[i]] = [L[i], L[i - 1]]; setC({ items: L }); } }, '▲'), ' ',
+      h('button', { class: 'small del', onclick: () => setC({ items: c.items.filter((_, j) => j !== i) }) }, '✕')),
+  ));
+  const prog = ui.cardProg, last = plan && plan.last;
+  const ips = (plan && plan.ips) || [];
+  const tk = (() => { try { return !ui.local && localStorage.getItem('am-token') ? `?token=${encodeURIComponent(localStorage.getItem('am-token'))}` : ''; } catch { return ''; } })();
+  const destIn = h('input', { type: 'text', dir: 'ltr', placeholder: tr('مثلًا E:\\ أو /media/usb'), style: 'width:220px', value: ui.cardDest || '', oninput: (e) => { ui.cardDest = e.target.value; } });
+  const doExport = (dest) => {
+    if (dest && !confirm(tr(`هيتكتب فولدر ARABMATRIX على ${dest} (ولو موجود هيتمسح القديم). نكمّل؟`))) return;
+    ui.cardProg = { done: 0, total: 1 };
+    send({ type: 'cmd', cmd: 'cardExport', dest: dest || '' });
+    renderAll();
+  };
+  return h('div', { class: 'grid2' },
+    h('fieldset', { style: 'grid-column:1/-1' }, h('legend', {}, '💾 كارت التشغيل المستقل — العروض'),
+      h('p', { class: 'hint' }, 'البرنامج بيحسب العروض دي فريم فريم ويحطها على كارت SD أو فلاشة. المشغّل المستقل (Raspberry Pi أو أي جهاز) بيشغّلها لوحده ويبعتها Art-Net للكونترولرات من غير كمبيوتر. المؤثرات اللي محتاجة صوت أو كاميرا أو فيديو مباشر مش بتتسجل.'),
+      h('div', { class: 'row' },
+        h('label', {}, 'اسم الكارت ', h('input', { type: 'text', value: c.name, style: 'width:180px', onchange: (e) => setC({ name: e.target.value }, false) })),
+        h('span', { style: 'flex:1' }),
+        h('button', { disabled: !filled.length, onclick: () => setC({ items: [...c.items, { type: 'scene', place: filled[0] ?? 0, seconds: 60, repeat: 1 }] }) }, '+ مشهد'),
+        h('button', { disabled: !show.cues.length, onclick: () => setC({ items: [...c.items, { type: 'cues', cycles: 1, repeat: 1 }] }) }, '+ قائمة التشغيل'),
+        h('button', { disabled: !recs.length, onclick: () => setC({ items: [...c.items, { type: 'rec', rec: recs[0]?.name || '', repeat: 1 }] }) }, '+ تسجيل'),
+        h('button', { disabled: !filled.length, title: tr('كل المشاهد اللي في البنك، كل واحد دقيقة'), onclick: () => setC({ items: [...c.items, ...filled.map((p) => ({ type: 'scene', place: p, seconds: 60, repeat: 1 }))] }) }, '+ كل المشاهد'),
+      ),
+      c.items.length ? h('table', {},
+        h('thead', {}, h('tr', {}, ['#', 'النوع', 'المحتوى', 'المدة (ث)', 'التكرار', 'الاسم', ''].map((t) => h('th', {}, t)))),
+        h('tbody', {}, rows)) : h('p', { class: 'muted' }, 'أضف عروض للكارت.'),
+      plan && plan.errors.length ? h('p', { class: 'script-error' }, plan.errors.join(' · ')) : null,
+      plan && plan.items.length ? h('p', { class: 'muted' }, tr(`المدة الكلية لدورة واحدة: ${fmtDur(plan.items.reduce((a, x) => a + x.seconds, 0))}`)) : null,
+    ),
+    h('fieldset', {}, h('legend', {}, 'التشغيل على الكارت'),
+      h('label', { class: 'param' }, h('span', {}, 'الترتيب'), h('select', { onchange: (e) => setC({ mode: e.target.value }) }, opts(CARD_MODES, c.mode))),
+      c.mode === 'sequence' && h('label', { class: 'param' }, h('span', {}, 'يرجع للأول في الآخر'), h('input', { type: 'checkbox', checked: c.loop, onchange: (e) => setC({ loop: e.target.checked }) })),
+      h('label', { class: 'param' }, h('span', {}, c.mode === 'single' ? 'العرض' : 'يبدأ من'), h('select', { onchange: (e) => setC({ startItem: +e.target.value }) }, opts(c.items.map((it, i) => [i, `${i + 1}. ${plan?.items[i]?.label || it.name || ''}`]), c.startItem))),
+      h('label', { class: 'param' }, h('span', {}, 'يشتغل أول ما الجهاز يفتح'), h('input', { type: 'checkbox', checked: c.autostart, onchange: (e) => setC({ autostart: e.target.checked }) })),
+      h('label', { class: 'param' }, h('span', {}, 'السطوع'), h('input', { type: 'range', min: 0, max: 1, step: 0.01, value: c.brightness, onchange: (e) => setC({ brightness: +e.target.value }, false) }), h('output', {}, `${Math.round(c.brightness * 100)}%`)),
+      h('label', { class: 'param' }, h('span', {}, 'جدول المواعيد'), h('input', { type: 'checkbox', checked: c.schedule, onchange: (e) => setC({ schedule: e.target.checked }) })),
+      h('p', { class: 'hint' }, tr(`جدول المواعيد بيتنقل من تبويب "التشغيل لوحده" (${show.schedule.length} ميعاد): تشغيل مشهد = تشغيل العرض بتاعه لو موجود على الكارت، والإطفاء = إيقاف، ورجوع النور = يكمّل.`)),
+    ),
+    h('fieldset', {}, h('legend', {}, 'الكونترولرات والتحكم'),
+      ips.length ? h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'IP في الباتش'), h('th', {}, 'IP على الكارت'))),
+        h('tbody', {}, ips.map((ip) => h('tr', {}, h('td', { dir: 'ltr' }, ip || tr('(بث)')),
+          h('td', {}, h('input', { type: 'text', dir: 'ltr', value: c.remap[ip] || '', placeholder: tr('زي ما هو'), style: 'width:140px', onchange: (e) => setC({ remap: { ...c.remap, [ip]: e.target.value.trim() } }, false) })))))) : null,
+      plan && plan.serial ? h('p', { class: 'hint' }, 'الباتش فيه USB-DMX: المشغّل المستقل هيبعت على نفس اسم المنفذ، فلو مختلف على جهاز المشغّل غيّره من صفحة المشغّل.') : null,
+      h('label', { class: 'param' }, h('span', {}, 'صفحة التحكم (منفذ)'), h('input', { type: 'number', min: 0, max: 65535, value: c.webPort, style: 'width:90px', onchange: (e) => setC({ webPort: +e.target.value }, false) })),
+      h('label', { class: 'param' }, h('span', {}, 'رقم سري للصفحة'), h('input', { type: 'text', value: c.pin, placeholder: tr('من غير'), style: 'width:110px', onchange: (e) => setC({ pin: e.target.value }, false) })),
+      h('label', { class: 'param' }, h('span', {}, 'منفذ OSC (0 = مقفول)'), h('input', { type: 'number', min: 0, max: 65535, value: c.oscPort, style: 'width:90px', onchange: (e) => setC({ oscPort: +e.target.value }, false) })),
+      h('p', { class: 'hint' }, 'لو الكونترولرات على الموقع عناوينها غير اللي في الباتش، اكتب العنوان الجديد. صفحة التحكم في المشغّل: http://<IP المشغّل>:<المنفذ>'),
+    ),
+    h('fieldset', { style: 'grid-column:1/-1' }, h('legend', {}, 'التصدير'),
+      prog ? h('div', { class: 'row' }, h('span', {}, 'جاري حساب العروض… '), h('progress', { id: 'cardProg', max: 1, value: prog.done / Math.max(1, prog.total), style: 'width:300px' }))
+        : h('div', { class: 'row' },
+          h('button', { class: 'primary', disabled: !c.items.length || (plan && plan.errors.length > 0), onclick: () => doExport('') }, '📦 تصدير (ملف zip)'),
+          ui.local && window.desktop && window.desktop.pickFolder
+            ? h('button', { disabled: !c.items.length, onclick: async () => { const d = await window.desktop.pickFolder(); if (d) doExport(d); } }, '💾 كتابة على الكارت مباشرة…')
+            : ui.local ? [destIn, h('button', { disabled: !c.items.length, onclick: () => destIn.value.trim() && doExport(destIn.value.trim()) }, '💾 كتابة على الكارت')] : null),
+      last && last.zip ? h('p', {}, h('a', { href: last.zip + tk, download: `${last.name}.zip` }, h('button', {}, tr(`⬇ تنزيل ${last.name}.zip (${fmtMB(last.zipSize)})`))),
+        last.written ? h('span', { class: 'ok' }, tr(` ✔ اتكتب على: ${last.written}`)) : null) : null,
+      h('p', { class: 'hint' }, 'لو نزّلت ملف zip: فكّه على أول الكارت أو الفلاشة (لازم فولدر ARABMATRIX يبقى على أول الكارت). على Raspberry Pi ممكن كمان تحط فولدر ARABMATRIX في قسم boot على نفس كارت النظام، وده بيتفتح عادي من ويندوز.'),
+    ),
+  );
 }
 
 // ---------- التسجيل والتشغيل المستقل ----------
