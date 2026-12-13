@@ -471,6 +471,16 @@ const EN = {
   'عرض المصفوفة 3D أو الشرايح جنب بعض': 'Show the matrix in 3D or as stacked slices',
   '${w} × ${h} × ${d} بكسل': '${1} × ${2} × ${3} px',
   'العمق أكبر من 1 = مصفوفة 3D (مكعب LED): الشرايح بتتعامل في الباتش كأنها فوق بعض — الشريحة z بتبدأ من الصف z × الارتفاع. المؤثرات العادية بتتوزع على الشرايح حسب إعداد "العمق" في كل طبقة، ومؤثرات 3D بترسم الحجم كله.': 'Depth above 1 = 3D matrix (LED cube): in the patch the slices are stacked on top of each other, slice z starts at row z × height. Normal effects are spread over the slices by each layer\'s "Depth" setting; 3D effects draw the whole volume.',
+  // مكتبة الأجهزة
+  'شريط / بكسل RGB (WS2811 وغيره)': 'RGB strip / pixel (WS2811 etc.)', 'بكسل GRB (WS2812B)': 'GRB pixel (WS2812B)', 'بكسل BGR': 'BGR pixel',
+  'بكسل RGBW (SK6812)': 'RGBW pixel (SK6812)', 'بكسل GRBW': 'GRBW pixel', 'لون واحد (أبيض)': 'Single colour (white)', 'ديمر واحد (لمبة عادية)': 'Single dimmer (plain lamp)',
+  'بار LED: ديمر + RGB (4 قنوات)': 'LED bar: dimmer + RGB (4 ch)', 'بار LED: RGB + ديمر': 'LED bar: RGB + dimmer',
+  'بار LED: ديمر + RGB + ستروب (5 قنوات)': 'LED bar: dimmer + RGB + strobe (5 ch)', 'بار LED: ديمر + RGBW + ستروب (8 قنوات)': 'LED bar: dimmer + RGBW + strobe (8 ch)',
+  'بار LED: RGBW + كهرماني (5 قنوات)': 'LED bar: RGBW + amber (5 ch)', 'بار LED: RGBWA + UV (6 قنوات)': 'LED bar: RGBWA + UV (6 ch)',
+  'بار LED: ديمر + RGBWA + UV + ستروب (10 قنوات)': 'LED bar: dimmer + RGBWA + UV + strobe (10 ch)',
+  'كشاف Wash: ديمر + ستروب + RGBW (7 قنوات)': 'Wash light: dimmer + strobe + RGBW (7 ch)', 'جهاز CMY': 'CMY fixture',
+  'ترتيب القنوات': 'Channel layout', 'الجهاز / القنوات': 'Fixture / channels', 'ترتيب حر…': 'Custom layout…',
+  'ترتيب القنوات (حرف لكل قناة):\nR G B أحمر/أخضر/أزرق · W أبيض · A كهرماني · U بنفسجي UV · C M Y · D ديمر · S ستروب مفتوح · F ثابت 255 · 0 ثابت صفر\nمثال: DRGBWS00': 'Channel layout (one letter per channel):\nR G B red/green/blue · W white · A amber · U UV · C M Y · D dimmer · S strobe open · F fixed 255 · 0 fixed zero\nExample: DRGBWS00',
 };
 
 // كلمات بتتغير جوه أي نص (أسماء افتراضية وفواصل عربية)

@@ -188,3 +188,4 @@ table.sched tr.off { opacity: .5; }
 .engine-video { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border-top: 1px dashed var(--line); padding-top: 8px; margin-top: 4px; }
 
 #btn3d { margin-inline-start: auto; margin-inline-end: 8px; }
+.layout-sel { max-width: 230px; }

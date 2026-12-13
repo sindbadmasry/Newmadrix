@@ -3,7 +3,7 @@ import { segmentCoords, segmentBounds, parsePointsCsv } from './shared/geometry.
 import { hsv } from './shared/effects.js';
 import { tr } from './i18n.js';
 
-const ORDERS = ['RGB', 'RBG', 'GRB', 'GBR', 'BRG', 'BGR', 'RGBW', 'GRBW', 'W'];
+import { FIXTURES, normLayout } from './shared/fixtures.js';
 const WIRINGS = [['rows-serp', 'صفوف متعرجة (Snake)'], ['rows', 'صفوف عادية'], ['cols-serp', 'أعمدة متعرجة'], ['cols', 'أعمدة عادية']];
 const CORNERS = [['tl', 'أعلى يسار'], ['tr', 'أعلى يمين'], ['bl', 'أسفل يسار'], ['br', 'أسفل يمين']];
 const TESTS = [
@@ -186,6 +186,22 @@ export function createPatchUI(app) {
     const test = (live.test && live.test.mode) || 'off';
     const num = (s, key, attrs = {}) => h('input', { type: 'number', value: s[key], ...attrs, onchange: (e) => setSeg(s.id, key, +e.target.value, true) });
     const txt = (s, key, attrs = {}) => h('input', { type: 'text', value: s[key], ...attrs, onchange: (e) => setSeg(s.id, key, e.target.value.trim(), true) });
+    // ترتيب القنوات: جهاز من المكتبة أو ترتيب حر
+    const layoutSel = (s) => {
+      const cur = s.order || 'RGB', known = FIXTURES.some(([k]) => k === cur);
+      return h('select', { class: 'layout-sel', title: tr('ترتيب القنوات') + ': ' + cur, onchange: (e) => {
+        let v = e.target.value;
+        if (v === '*') {
+          const r = prompt(tr('ترتيب القنوات (حرف لكل قناة):\nR G B أحمر/أخضر/أزرق · W أبيض · A كهرماني · U بنفسجي UV · C M Y · D ديمر · S ستروب مفتوح · F ثابت 255 · 0 ثابت صفر\nمثال: DRGBWS00'), cur);
+          if (r == null) return app.renderAll();
+          v = normLayout(r);
+        }
+        setSeg(s.id, 'order', v, true);
+      } },
+      FIXTURES.map(([k, name]) => h('option', { value: k, selected: k === cur }, `${k} — `, name)),
+      !known && h('option', { value: cur, selected: true }, cur),
+      h('option', { value: '*' }, 'ترتيب حر…'));
+    };
     const sel = (s, key, list) => h('select', { onchange: (e) => setSeg(s.id, key, e.target.value, true) }, opts(list, s[key]));
     const confirmReplace = () => confirm('استبدال الباتش الحالي بباتش تلقائي يغطي المصفوفة كاملة؟');
 
@@ -232,7 +248,7 @@ export function createPatchUI(app) {
             h('td', {}, sel(s, 'wiring', WIRINGS)),
             h('td', {}, sel(s, 'corner', CORNERS)),
           ],
-        h('td', {}, sel(s, 'order', ORDERS.map((x) => [x, x]))),
+        h('td', {}, layoutSel(s)),
         h('td', {}, s.protocol === 'ddp' || SERIAL(s.protocol) ? h('span', { class: 'muted' }, '—') : num(s, 'ppu', { min: 1, max: 512 })),
         h('td', {}, h('button', { class: 'small del', onclick: () => { if (st.draw === s.id) st.draw = null; app.act({ type: 'removeSegment', id: s.id }); } }, '✕')),
       );
@@ -312,7 +328,7 @@ export function createPatchUI(app) {
         'الخط الرفيع يوضح ترتيب التوصيل، والدائرة هي أول بكسل. ',
         '"الجزء الحر" لأي شكل: ارسم البكسلات بالترتيب أو استورد ملف CSV فيه سطر "x,y" لكل بكسل.'),
       h('div', { style: 'overflow-x:auto' }, h('table', {},
-        h('thead', {}, h('tr', {}, ['الاسم', 'البروتوكول', 'IP', 'Universe', 'القناة', 'X', 'Y', 'العرض', 'الارتفاع', 'التوصيل', 'البداية', 'ترتيب الألوان', 'بكسل/يونيفرس', ''].map((t) => h('th', {}, t)))),
+        h('thead', {}, h('tr', {}, ['الاسم', 'البروتوكول', 'IP', 'Universe', 'القناة', 'X', 'Y', 'العرض', 'الارتفاع', 'التوصيل', 'البداية', 'الجهاز / القنوات', 'بكسل/يونيفرس', ''].map((t) => h('th', {}, t)))),
         h('tbody', {}, rows),
       )), serialList, protoHint,
       h('div', { class: 'grid2', style: 'margin-top:14px' },

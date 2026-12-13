@@ -1407,6 +1407,41 @@ await test('3D matrix: depth modes, 3D effects, patch and transitions cover all 
   assert.equal(o.length, 6 * 36 * 3);
 });
 
+await test('fixture library: channel layouts (dimmer, white, amber, UV, strobe, CMY, custom)', async () => {
+  const { normLayout, FIXTURES } = await import('../public/shared/fixtures.js');
+  assert.equal(normLayout('d r g b, w s 0 0 x'), 'DRGBWS00');
+  assert.equal(normLayout('???'), 'RGB');
+  const run = (order, rgb, gamma = 1) => {
+    const show = createShow();
+    show.matrix = { w: 1, h: 1, d: 1 };
+    show.patch.segments = [{ id: 's', protocol: 'artnet', ip: '1.2.3.4', universe: 0, channel: 10, x: 0, y: 0, w: 1, h: 1, wiring: 'rows', corner: 'tl', order }];
+    const p = buildPatch(show);
+    fillDmx(p, new Float32Array(rgb), gamma);
+    return [...p.universes[0].data.subarray(9, 9 + normLayout(order).length)];
+  };
+  assert.deepEqual(run('GRB', [1, 0.5, 0]), [128, 255, 0]);
+  assert.deepEqual(run('RGBW', [1, 1, 0.5]), [128, 128, 0, 128]);
+  // ديمر: السطوع في الديمر والألوان بالنسبة له
+  assert.deepEqual(run('DRGB', [0.5, 0.25, 0]), [128, 255, 128, 0]);
+  assert.deepEqual(run('D', [0.2, 0.6, 0.1]), [153]);
+  // ستروب وقنوات ثابتة من غير جاما
+  assert.deepEqual(run('DRGBWS00', [0, 0, 0], 2.2), [0, 0, 0, 0, 0, 255, 0, 0]);
+  assert.deepEqual(run('RGBWA', [1, 0.5, 0]), [0, 0, 0, 0, 255]);
+  assert.deepEqual(run('RGBU', [1, 0, 1]), [0, 0, 0, 255]);
+  assert.deepEqual(run('CMY', [1, 0, 0]), [0, 255, 255]);
+  // الجاما على الديمر والألوان بتطلع نفس سطوع RGB العادي
+  const plain = run('RGB', [0.5, 0.25, 0], 2.2), dimmed = run('DRGB', [0.5, 0.25, 0], 2.2);
+  assert.ok(Math.abs((dimmed[0] / 255) * (dimmed[1] / 255) * 255 - plain[0]) <= 2);
+  for (const [k] of FIXTURES) assert.equal(normLayout(k), k);
+  // قنوات أكتر من 3 بتتلف على اليونيفرس اللي بعده صح
+  const show = createShow();
+  show.matrix = { w: 100, h: 1, d: 1 };
+  show.patch.segments = [{ id: 's', protocol: 'artnet', ip: '1.2.3.4', universe: 0, channel: 1, x: 0, y: 0, w: 100, h: 1, wiring: 'rows', corner: 'tl', order: 'DRGBWAUS00' }];
+  const p = buildPatch(show);
+  assert.equal(p.universes.length, 2); // 51 جهاز × 10 قنوات في الأول
+  assert.equal(p.channels, 1000);
+});
+
 console.log(`\n${passed} اختبار ناجح`);
 // لو فيه حاجة لسه مفتوحة (منفذ أو مؤقت) ما تمنعش البرنامج إنه يخلص
 setTimeout(() => process.exit(process.exitCode ?? 0), 500).unref();

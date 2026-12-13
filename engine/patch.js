@@ -1,13 +1,13 @@
 // الباتش: يحوّل بكسلات المصفوفة إلى قنوات DMX موزعة على Universes
 import { segmentCoords } from '../public/shared/geometry.js';
+import { compileLayout, channelValues, FIXTURES } from '../public/shared/fixtures.js';
 
 export { segmentCoords };
 
-const ORDERS = {
-  RGB: [0, 1, 2], RBG: [0, 2, 1], GRB: [1, 0, 2], GBR: [1, 2, 0], BRG: [2, 0, 1], BGR: [2, 1, 0],
-  RGBW: [0, 1, 2, 3], GRBW: [1, 0, 2, 3], W: [3],
-};
-export const ORDER_NAMES = Object.keys(ORDERS);
+// ترتيب القنوات: أي ترتيب من مكتبة الأجهزة (shared/fixtures.js)
+export const ORDER_NAMES = FIXTURES.map(([k]) => k);
+const layouts = new Map();
+const layoutOf = (s) => { let L = layouts.get(s); if (!L) { L = compileLayout(s); layouts.set(s, L); } return L; };
 
 // يبني جدول التوزيع مرة واحدة عند تغيير الباتش أو حجم المصفوفة
 // Art-Net / sACN: يونيفرسات 512 قناة مع انتقال تلقائي لليونيفرس التالي.
@@ -20,7 +20,7 @@ export function buildPatch(show) {
   const universes = new Map(); // key -> { protocol, ip, universe, data, index }
   const map = []; // [pixelIndex, data(Uint8Array), slot, orderArray, universeIndex, segmentIndex]
   let channels = 0;
-  const segs = show.patch.segments.map((s) => ({ s, order: ORDERS[s.order] || ORDERS.RGB, coords: segmentCoords(s) }));
+  const segs = show.patch.segments.map((s) => ({ s, order: layoutOf(s.order || 'RGB'), coords: segmentCoords(s) }));
 
   // DDP: نحسب حجم المخزن لكل IP أولاً
   const ddpSize = new Map();
@@ -76,20 +76,20 @@ export function buildPatch(show) {
 
 export function fillDmx(patch, frame, gamma = 1) {
   const lut = gammaLut(gamma);
-  const c = new Float32Array(4); // r g b w — مصفوفة واحدة لكل الإطار بدل مصفوفة لكل بكسل
+  const c = new Float32Array(13); // قيم كل أنواع القنوات — مصفوفة واحدة لكل الإطار
   const to8 = (v) => lut[v <= 0 ? 0 : v >= 1 ? 255 : Math.round(v * 255)];
-  for (const [px, data, slot, order] of patch.map) {
+  const raw8 = (v) => (v <= 0 ? 0 : v >= 1 ? 255 : Math.round(v * 255)); // الستروب والقنوات الثابتة من غير جاما
+  for (const [px, data, slot, L] of patch.map) {
     if (px < 0) continue;
     const j = px * 3;
-    c[0] = frame[j]; c[1] = frame[j + 1]; c[2] = frame[j + 2]; c[3] = 0;
-    const n = order.length;
-    if (n === 4 || order[0] === 3) { // استخراج الأبيض
-      const wv = Math.min(c[0], c[1], c[2]);
-      c[0] -= wv; c[1] -= wv; c[2] -= wv; c[3] = wv;
+    const s3 = L.simple;
+    if (s3) { // أسرع حالة: RGB بأي ترتيب
+      data[slot] = to8(frame[j + s3[0]]); data[slot + 1] = to8(frame[j + s3[1]]); data[slot + 2] = to8(frame[j + s3[2]]);
+      continue;
     }
-    if (n === 3) {
-      data[slot] = to8(c[order[0]]); data[slot + 1] = to8(c[order[1]]); data[slot + 2] = to8(c[order[2]]);
-    } else for (let k = 0; k < n; k++) data[slot + k] = to8(c[order[k]]);
+    channelValues(L, frame[j], frame[j + 1], frame[j + 2], c);
+    const codes = L.codes;
+    for (let k = 0; k < codes.length; k++) data[slot + k] = codes[k] >= 10 ? raw8(c[codes[k]]) : to8(c[codes[k]]);
   }
 }
 
