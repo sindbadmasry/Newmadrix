@@ -1,0 +1,31 @@
+/* صفحة التحكم من الموبايل: أزرار كبيرة تتلمس بسهولة */
+body.mobile { padding: 0 12px calc(24px + env(safe-area-inset-bottom)); max-width: 720px; margin: 0 auto; -webkit-tap-highlight-color: transparent; }
+.m-top { display: flex; align-items: center; gap: 8px; padding: 10px 0; position: sticky; top: 0; background: var(--bg); z-index: 5; }
+.mobile #cvOut { display: block; width: 100%; image-rendering: pixelated; background: #000; border-radius: 10px; border: 1px solid var(--line); }
+.m-sec { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin-top: 12px; }
+.m-sec h3 { margin: 0 0 10px; font-size: 15px; color: var(--muted); font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.m-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.m-row > * { flex: 1; }
+.mobile button.big { min-height: 56px; font-size: 17px; border-radius: 10px; }
+.mobile button.big.on { background: var(--accent); border-color: var(--accent); color: #001; }
+.mobile button.big.danger.on { background: var(--danger); border-color: var(--danger); color: #fff; }
+.mobile button.big.ok.on { background: var(--ok); border-color: var(--ok); color: #001; }
+.m-master { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.m-master input[type=range] { flex: 1; height: 40px; accent-color: var(--accent); }
+.m-master output { min-width: 44px; text-align: center; font-variant-numeric: tabular-nums; }
+.m-scenes { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.m-scenes button { min-height: 64px; font-size: 16px; border-radius: 10px; text-align: start; padding: 8px 12px; overflow: hidden; text-overflow: ellipsis; }
+.m-scenes button .n { display: block; font-size: 12px; color: var(--muted); }
+.m-scenes button.live { border-color: var(--ok); box-shadow: 0 0 0 2px var(--ok) inset; }
+.m-chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; color: var(--muted); font-size: 13px; }
+.m-chips button { min-width: 48px; min-height: 36px; border-radius: 18px; }
+.m-chips button.on { background: var(--accent); border-color: var(--accent); color: #001; }
+.m-msg textarea { width: 100%; min-height: 64px; font-size: 18px; padding: 10px; border-radius: 10px; resize: vertical; }
+.m-msg + .m-msg { margin-top: 12px; }
+.m-status { color: var(--muted); font-size: 13px; margin-top: 8px; }
+.m-foot { text-align: center; margin-top: 18px; font-size: 13px; }
+.m-foot a { color: var(--accent); }
+body.mobile.locked main button, body.mobile.locked main input, body.mobile.locked main textarea { opacity: .4; pointer-events: none; }
+.m-lock { background: #3a2a00; border: 1px solid var(--a); color: #ffd27a; border-radius: 12px; padding: 12px; margin-top: 12px; display: flex; align-items: center; gap: 10px; }
+.m-lock span { flex: 1; }
+body.mobile.locked .m-lock button { opacity: 1; pointer-events: auto; }

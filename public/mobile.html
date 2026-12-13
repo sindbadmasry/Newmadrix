@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0d0f14">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>ArabMatrix — تحكم من الموبايل</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="fonts/fonts.css">
+  <link rel="stylesheet" href="mobile.css">
+  <link rel="icon" href="icon.png">
+  <link rel="apple-touch-icon" href="icon.png">
+</head>
+<body class="mobile">
+  <header class="m-top">
+    <span class="logo" aria-hidden="true"></span>
+    <strong>ArabMatrix</strong>
+    <span id="conn" class="pill off">غير متصل</span>
+    <span style="flex:1"></span>
+    <button id="btnLang" class="small">English</button>
+  </header>
+  <canvas id="cvOut"></canvas>
+  <main id="app"></main>
+  <div id="toast" role="status"></div>
+  <script type="module" src="mobile.js"></script>
+</body>
+</html>

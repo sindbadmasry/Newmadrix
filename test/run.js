@@ -912,6 +912,8 @@ await test('password: other devices must log in, tokens, lockout, export', async
     const b = await open(); b.send({ type: 'login', token: tok }); await b.wait();
     assert.ok(b.msgs.some((m) => m.type === 'state'));
     const get = (q) => fetch(`http://127.0.0.1:${app.port}/api/show${q}`).then((r) => r.status);
+    const page = await fetch(`http://127.0.0.1:${app.port}/m`);
+    assert.equal(page.status, 200); assert.match(await page.text(), /mobile\.js/); // صفحة الموبايل نفسها مش سرية
     assert.equal(await get(''), 401); assert.equal(await get('?token=bad'), 401); assert.equal(await get(`?token=${tok}`), 200);
     // 5 محاولات غلط = قفل مؤقت حتى لو كلمة السر صح بعدها
     const c = await open(); await c.wait();

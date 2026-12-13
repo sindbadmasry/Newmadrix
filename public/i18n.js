@@ -392,6 +392,18 @@ const EN = {
   '🔒 وضع العرض فقط — التعديل مقفول': '🔒 Display-only mode — editing is locked', 'فتح القفل': 'Unlock', 'الرقم السري لفتح القفل:': 'PIN to unlock:',
   'الرقم السري غلط.': 'Wrong PIN.', 'اتقفل التعديل': 'Editing locked', 'اتفتح القفل': 'Unlocked',
   'البرنامج مقفول (وضع العرض فقط). افتح القفل الأول.': 'The program is locked (display-only mode). Unlock it first.',
+
+  // صفحة الموبايل
+  'ArabMatrix — تحكم من الموبايل': 'ArabMatrix — Mobile control', '💡 رجوع النور': '💡 Lights on', '⏻ إطفاء كامل': '⏻ Blackout',
+  'الإرسال: شغال': 'Output: on', '❄ تجميد': '❄ Freeze', '🎬 المشاهد': '🎬 Scenes', 'زمن الانتقال:': 'Fade time:', '${1} ث': '${1} s',
+  'مفيش مشاهد محفوظة. احفظ مشاهد في "بنك المشاهد" من الواجهة الكاملة.': 'No saved scenes. Save scenes in the "Scene bank" from the full interface.',
+  '▶ قائمة التشغيل': '▶ Cue list', '⏭ التالي': '⏭ Next', '▶ تشغيل': '▶ Play', '■ إيقاف': '■ Stop',
+  '💬 رسالة سريعة': '💬 Quick message', 'نص ${1}': 'Text ${1}', '✓ اعرض على الشاشة': '✓ Show on screen', 'اتعرضت الرسالة': 'Message shown',
+  'المشهد اللي ظاهر دلوقتي مفيهوش نص. اكتب رسالة وهتتضاف فوقه كشريط متحرك.': 'The scene on screen has no text. Write a message and it will be added on top as a scrolling ticker.',
+  'اكتب الرسالة هنا': 'Write the message here', 'اكتب الرسالة الأول': 'Write the message first', '+ اعرض فوق المشهد': '+ Show over the scene',
+  'الواجهة الكاملة ←': 'Full interface →',
+  'صفحة التحكم من الموبايل (افتحها من أي موبايل على نفس الشبكة): ': 'Mobile control page (open it on any phone on the same network): ',
+  '📱 جرّب صفحة الموبايل هنا': '📱 Try the mobile page here',
 };
 
 // كلمات بتتغير جوه أي نص (أسماء افتراضية وفواصل عربية)

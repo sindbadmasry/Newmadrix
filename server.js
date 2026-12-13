@@ -35,7 +35,7 @@ import os from 'node:os';
 function lanAddresses(port) {
   const out = [];
   for (const list of Object.values(os.networkInterfaces())) for (const a of list || []) {
-    if (a.family === 'IPv4' && !a.internal) out.push(`http://${a.address}:${port}`);
+    if (a.family === 'IPv4' && !a.internal) out.push(`http://${a.address}:${port}/m`);
   }
   return out;
 }
@@ -263,7 +263,8 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
       res.writeHead(200, { 'content-type': 'application/json', 'content-disposition': 'attachment; filename="show.json"' });
       return res.end(JSON.stringify(show, null, 1));
     }
-    const file = path.normalize(path.join(PUBLIC, url === '/' ? 'index.html' : url));
+    const page = url === '/' ? 'index.html' : url === '/m' || url === '/m/' ? 'mobile.html' : url; // /m = صفحة الموبايل
+    const file = path.normalize(path.join(PUBLIC, page));
     if (!file.startsWith(PUBLIC)) { res.writeHead(403); return res.end(); }
     fs.readFile(file, (err, data) => {
       if (err) { res.writeHead(404); return res.end('not found'); }
