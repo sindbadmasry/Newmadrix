@@ -1108,7 +1108,7 @@ await test('engine renders zones into the output', async () => {
   try {
     const ws = new WebSocket(`ws://127.0.0.1:${app.port}`);
     await new Promise((r) => ws.once('open', r)); await new Promise((r) => setTimeout(r, 150));
-    const got = new Promise((r) => ws.on('message', (d) => { const m = JSON.parse(d); if (m.type === 'dmx') r(m); }));
+    const got = new Promise((r) => ws.on('message', (d, bin) => { if (bin) return; const m = JSON.parse(d); if (m.type === 'dmx') r(m); }));
     ws.send(JSON.stringify({ type: 'cmd', cmd: 'dmx', index: 0 }));
     const d = Buffer.from((await got).data, 'base64');
     assert.deepEqual([...d.subarray(0, 3)], [0, 255, 0]);     // الصف الأول: Deck A أخضر
