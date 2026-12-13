@@ -1526,11 +1526,11 @@ await test('recording: write/read round trip, timed playback, engine record + pl
 });
 
 await test('card export (module 1) + standalone card player (module 2)', async () => {
-  const { exportCard, planCard, copyCardTo } = await import('../engine/card.js');
+  fs.writeSync(2, 'card-mark 1\n'); const { exportCard, planCard, copyCardTo } = await import('../engine/card.js');
   const { normCardConfig, cardDue, cardLastEvent, cardScheduleFrom } = await import('../public/shared/card.js');
   const { CardPlayer, findCards, cardDirIn, loadCard } = await import('../standalone/lib.js');
   const { readRecording, recordingInfo } = await import('../engine/recorder.js');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'am-card-'));
+  fs.writeSync(2, 'card-mark 2\n'); const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'am-card-'));
   let s = createShow();
   s.matrix = { w: 2, h: 1, d: 1 };
   s.patch.segments = [{ id: 's', protocol: 'artnet', ip: '10.0.0.5', universe: 2, channel: 1, x: 0, y: 0, w: 2, h: 1, wiring: 'rows', corner: 'tl', order: 'RGB' }];
@@ -1542,9 +1542,9 @@ await test('card export (module 1) + standalone card player (module 2)', async (
   // أخطاء الخطة
   assert.match(planCard(s, { items: [{ type: 'scene', place: 5 }] }).errors[0], /فاضية/);
   assert.match(planCard(s, { items: [{ type: 'rec', rec: 'x.amrec' }] }, { recDir: dir }).errors[0], /مش موجود/);
-  const prog = [];
+  fs.writeSync(2, 'card-mark 3\n'); process.env.AM_DEBUG_BAKE = '1'; const prog = [];
   const r = await exportCard(s, card, { outDir: dir, fps: 20, onProgress: (d, t) => prog.push([d, t]) });
-  assert.equal(r.name, 'حفلة_1');
+  fs.writeSync(2, 'card-mark 4\n'); assert.equal(r.name, 'حفلة_1');
   assert.ok(prog.length && prog.at(-1)[0] === prog.at(-1)[1], 'progress');
   const root = r.dir;
   const cfg = normCardConfig(JSON.parse(fs.readFileSync(path.join(root, 'config.json'), 'utf8')));
@@ -1576,7 +1576,7 @@ await test('card export (module 1) + standalone card player (module 2)', async (
   assert.equal(cardLastEvent(cfg.schedule, new Date(2026, 11, 15, 1, 0)).action, 'stop');
   assert.equal(cardScheduleFrom([{ time: '1:00', days: [1], action: 'cues' }], [{ type: 'scene' }]).length, 0);
 
-  // المشغّل المستقل بمخرج وهمي
+  fs.writeSync(2, 'card-mark 5\n'); // المشغّل المستقل بمخرج وهمي
   const sent = [];
   const fake = { packets: 0, send(u) { this.packets++; sent.push(u.map((x) => ({ ip: x.ip, d: [...x.data.subarray(0, 3)] }))); } };
   const logs = [];
