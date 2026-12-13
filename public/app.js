@@ -1,7 +1,7 @@
 // واجهة التحكم
 import { EFFECTS, BLENDS, BEAT_MODES, TRANSITIONS, SCRIPT_SAMPLE_EN } from './shared/effects.js';
 import { applyAction, VALUE_ACTIONS, PLACES, uid, createShow, newLayer } from './shared/state.js';
-import { createVideoSource } from './video.js';
+import { createVideoSource, createEnginePlayer } from './video.js';
 import { createMidi, midiTargets, describe as describeMidi } from './midi.js';
 import { createPatchUI } from './patch-ui.js';
 import { createAudio } from './audio.js';
@@ -64,12 +64,16 @@ function connect() {
       if (m.auth) ui.auth = m.auth;
       setLocked(!!m.locked, true);
       if (m.lan) ui.lan = m.lan;
+      ui.media = m.media || []; setPlayers(m.players | 0);
       renderAll();
       if (show.midi.length) midi.enable();
     }
     else if (m.type === 'error') toast(m.message);
-    else if (m.type === 'action') { show = applyAction(show, m.action); scheduleRender(); }
+    else if (m.type === 'action') { show = applyAction(show, m.action); if (m.action.type === 'setVideo' || m.action.type === 'replaceShow') enginePlayer.sync(); scheduleRender(); }
     else if (m.type === 'live') updateLive(m);
+    else if (m.type === 'players') { setPlayers(m.n); if (ui.tab === 'layers') scheduleRender(); }
+    else if (m.type === 'media') { ui.media = m.list; if (ui.tab === 'layers') scheduleRender(); }
+    else if (m.type === 'videoRestart') enginePlayer.restart();
   };
 }
 
@@ -119,6 +123,7 @@ function send(msg) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg))
 // يطبّق الإجراء محليًا ويرسله للمحرّك
 function act(a, rerender) {
   show = applyAction(show, a);
+  if (a.type === 'setVideo') enginePlayer.sync();
   send({ type: 'action', action: a });
   if (rerender ?? !VALUE_ACTIONS.has(a.type)) renderAll();
   else updateTop();
@@ -459,7 +464,8 @@ function paramControl(deck, l, d) {
         h('button', { onclick: () => video.camera().catch(() => toast('تعذّر فتح الكاميرا')) }, '📷 الكاميرا'),
         h('button', { onclick: () => video.screen().catch(() => toast('تم إلغاء التقاط الشاشة')) }, '🖥 الشاشة'),
         video.active && h('button', { class: 'del', onclick: () => video.stop() }, 'إيقاف'),
-        h('span', { class: 'muted', style: 'flex-basis:100%' }, 'المصدر مشترك بين كل طبقات الفيديو، ويُشغَّل من هذه النافذة (لازم تفضل مفتوحة).'));
+        h('span', { class: 'muted', style: 'flex-basis:100%' }, 'المصدر اليدوي مشترك بين كل طبقات الفيديو، ويُشغَّل من هذه النافذة (لازم تفضل مفتوحة).'),
+        engineVideoBox());
     case 'code': {
       const ta = h('textarea', { class: 'code', rows: 9, dir: 'ltr', spellcheck: 'false', value: v, disabled: !ui.local,
         onkeydown: (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); set(ta.value); } } });
@@ -860,8 +866,57 @@ patchUI.attachCanvas($('#cvOut'));
 const video = createVideoSource({
   getSize: () => show.matrix,
   sendBinary: (buf) => { if (ws && ws.readyState === 1 && ws.bufferedAmount < 4e6) ws.send(buf); },
-  onChange: () => { if (ui.tab === 'layers') scheduleRender(); },
+  onChange: () => { updatePlayerRole(); if (ui.tab === 'layers') scheduleRender(); },
 });
+
+// فيديو المحرّك: لو مفيش مشغّل مخفي (نسخة سطح المكتب) الواجهة دي بتشغّله بنفسها
+const sendBin = (buf) => { if (ws && ws.readyState === 1 && ws.bufferedAmount < 4e6) ws.send(buf); };
+const enginePlayer = createEnginePlayer({
+  getShow: () => show, getSize: () => show.matrix, sendBinary: sendBin,
+  token: () => { try { return ui.local ? '' : localStorage.getItem('am-token') || ''; } catch { return ''; } },
+});
+let playerRole = null;
+function setPlayers(n) { ui.players = n; playerRole = null; updatePlayerRole(); }
+// الواجهة بتشغّل فيديو المحرّك بس لو مفيش مشغّل مخفي ومفيش مصدر يدوي شغال منها
+function updatePlayerRole() {
+  const mine = !ui.players && !video.active;
+  if (mine === playerRole) return;
+  playerRole = mine;
+  if (!mine) enginePlayer.setEnabled(false);
+  sendBin(new Uint8Array([mine ? 4 : 5]));
+  if (mine) enginePlayer.setEnabled(true);
+}
+
+// رفع ملف فيديو للمحرّك
+async function uploadMedia(f) {
+  const t = (() => { try { return localStorage.getItem('am-token') || ''; } catch { return ''; } })();
+  toast(tr('جاري رفع الفيديو…'));
+  const r = await fetch(`/api/media?name=${encodeURIComponent(f.name)}${t && !ui.local ? `&token=${encodeURIComponent(t)}` : ''}`, { method: 'POST', body: f });
+  if (!r.ok) throw new Error(r.status === 400 ? tr('نوع الملف مش مدعوم (mp4 / webm / mov / mkv)') : String(r.status));
+  const j = await r.json();
+  act({ type: 'setVideo', video: { file: j.name, on: true } });
+}
+
+function engineVideoBox() {
+  const v = show.video, media = ui.media || [];
+  const mb = (n) => `${(n / 1048576).toFixed(n > 1048576 * 10 ? 0 : 1)} MB`;
+  return h('div', { class: 'param engine-video', style: 'grid-column:1/-1' },
+    h('b', {}, '🎞 فيديو المحرّك'),
+    h('select', { onchange: (e) => act({ type: 'setVideo', video: { file: e.target.value } }) },
+      h('option', { value: '' }, '— من غير فيديو —'),
+      media.map((m) => h('option', { value: m.name, selected: m.name === v.file }, m.name, ` (${mb(m.size)})`))),
+    h('span', { class: 'filebtn' }, h('button', { onclick: (e) => e.currentTarget.nextSibling.click() }, '⬆ رفع فيديو'),
+      h('input', { type: 'file', accept: 'video/*', hidden: true, onchange: (e) => { const f = e.target.files[0]; if (f) uploadMedia(f).catch((err) => toast(tr('تعذّر رفع الفيديو: ') + err.message)); } })),
+    h('label', {}, h('input', { type: 'checkbox', checked: v.on, onchange: (e) => act({ type: 'setVideo', video: { on: e.target.checked } }) }), 'تشغيل'),
+    h('label', {}, h('input', { type: 'checkbox', checked: v.loop, onchange: (e) => act({ type: 'setVideo', video: { loop: e.target.checked } }) }), 'تكرار'),
+    h('label', {}, 'السرعة ', h('select', { onchange: (e) => act({ type: 'setVideo', video: { rate: +e.target.value } }) },
+      opts([[0.25, '0.25×'], [0.5, '0.5×'], [1, '1×'], [1.5, '1.5×'], [2, '2×']], v.rate))),
+    h('button', { class: 'small', disabled: !v.file, onclick: () => send({ type: 'cmd', cmd: 'videoRestart' }) }, '⏮ من الأول'),
+    v.file && h('button', { class: 'small del', onclick: () => { if (confirm(tr('مسح الملف من المحرّك؟'))) send({ type: 'cmd', cmd: 'mediaDelete', name: v.file }); } }, 'مسح الملف'),
+    h('span', { class: 'muted', style: 'flex-basis:100%' }, ui.players
+      ? 'بيشتغل من المشغّل المخفي في البرنامج، حتى لو قفلت الواجهة. الكاميرا أو الملف اليدوي ليهم الأولوية لو اشتغلوا.'
+      : 'مفيش مشغّل مخفي: الواجهة دي هي اللي بتشغّله دلوقتي. افتح صفحة /player على جهاز المحرّك أو استخدم نسخة سطح المكتب علشان يشتغل من غير واجهة.'));
+}
 
 const midi = createMidi({
   onTimecode: (seconds, rate) => timeline.onTimecode(seconds, rate),

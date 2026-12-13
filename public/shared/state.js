@@ -51,6 +51,7 @@ export function createShow() {
     startup: { action: 'none', place: 0, output: false }, // البرنامج يعمل إيه أول ما يفتح
     schedule: [], // جدول المواعيد: شوف shared/schedule.js
     zones: [], // مناطق منفصلة: كل منطقة جزء من الشاشة بيعرض مشهد من البنك لوحده
+    video: { file: '', on: true, loop: true, rate: 1 }, // فيديو المحرّك (ملف في مجلد media)
   };
 }
 
@@ -74,10 +75,15 @@ export function normalizeShow(s) {
   out.startup = { ...d.startup, ...(s.startup || {}) };
   out.schedule = Array.isArray(s.schedule) ? s.schedule : [];
   out.zones = Array.isArray(s.zones) ? s.zones : [];
+  out.video = normVideo({ ...d.video, ...(s.video || {}) });
   return out;
 }
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
+export const normVideo = (v) => ({
+  file: typeof v.file === 'string' ? v.file.slice(0, 200) : '', on: v.on !== false, loop: v.loop !== false,
+  rate: Math.max(0.1, Math.min(4, Number(v.rate) || 1)),
+});
 const findLayer = (s, deck, id) => s.decks[deck]?.layers.find((l) => l.id === id);
 
 // إجراءات تغيّر القيم فقط (لا تحتاج إعادة بناء الواجهة عند المرسِل)
@@ -148,6 +154,9 @@ export function applyAction(s, a) {
       if (l) l.map = normMap(a.map);
       break;
     }
+    case 'setVideo':
+      s.video = normVideo({ ...s.video, ...(a.video || {}) });
+      break;
     case 'setFilters': {
       const l = findLayer(s, a.deck, a.id);
       if (l) l.filters = normFilters(a.filters);

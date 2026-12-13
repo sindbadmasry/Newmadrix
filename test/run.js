@@ -1194,6 +1194,64 @@ await test('new effects: light up, stay valid, fast enough', () => {
   }
 });
 
+await test('engine video: upload, list, range, player priority, delete', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'am-media-'));
+  const app = await start({ port: 0, host: '127.0.0.1', showFile: path.join(dir, 'show.json'), log: () => {} });
+  const base = `http://127.0.0.1:${app.port}`;
+  try {
+    const body = Buffer.alloc(1000, 7); body[10] = 42;
+    let r = await fetch(`${base}/api/media?name=${encodeURIComponent('../حفلة.mp4')}`, { method: 'POST', body });
+    assert.equal(r.status, 200);
+    assert.equal((await r.json()).name, 'حفلة.mp4');
+    assert.ok(fs.existsSync(path.join(dir, 'media', 'حفلة.mp4')));
+    r = await fetch(`${base}/api/media?name=evil.exe`, { method: 'POST', body });
+    assert.equal(r.status, 400);
+    assert.deepEqual(await (await fetch(`${base}/api/media`)).json(), [{ name: 'حفلة.mp4', size: 1000 }]);
+    r = await fetch(`${base}/media/${encodeURIComponent('حفلة.mp4')}`, { headers: { range: 'bytes=10-19' } });
+    assert.equal(r.status, 206);
+    assert.equal(r.headers.get('content-range'), 'bytes 10-19/1000');
+    const part = Buffer.from(await r.arrayBuffer());
+    assert.equal(part.length, 10); assert.equal(part[0], 42);
+    assert.equal((await fetch(`${base}/media/..%2Fshow.json`)).status, 404);
+
+    // مشغّل + واجهة بمصدر يدوي
+    const open = async () => { const w = new WebSocket(`ws://127.0.0.1:${app.port}`); const msgs = []; w.on('message', (d, bin) => { if (!bin) msgs.push(JSON.parse(d)); }); await new Promise((res) => w.once('open', res)); await new Promise((res) => setTimeout(res, 100)); return { w, msgs }; };
+    const ui = await open();
+    assert.equal(ui.msgs.find((m) => m.type === 'state').players, 0);
+    const pl = await open();
+    pl.w.send(JSON.stringify({ type: 'hello', role: 'player' }));
+    await new Promise((res) => setTimeout(res, 100));
+    assert.equal(ui.msgs.filter((m) => m.type === 'players').pop().n, 1);
+    const frame = (v) => { const b = Buffer.alloc(5 + 3); b[0] = 2; b.writeUInt16LE(1, 1); b.writeUInt16LE(1, 3); b.fill(v, 5); return b; };
+    const s = (await (await fetch(`${base}/api/show`)).json());
+    s.matrix = { w: 1, h: 1 }; s.decks.A.layers = [{ id: 'v', effect: 'video', params: { mirror: false, gain: 1 }, opacity: 1, blend: 'normal', on: true }];
+    s.patch.segments = [{ id: 's', protocol: 'artnet', ip: '127.0.0.1', universe: 0, channel: 1, x: 0, y: 0, w: 1, h: 1, wiring: 'rows', corner: 'tl', order: 'RGB' }];
+    ui.w.send(JSON.stringify({ type: 'action', action: { type: 'replaceShow', show: s } }));
+    const dmx = async () => {
+      ui.msgs.length = 0; ui.w.send(JSON.stringify({ type: 'cmd', cmd: 'dmx', index: 0 }));
+      for (let i = 0; i < 40 && !ui.msgs.some((m) => m.type === 'dmx'); i++) await new Promise((res) => setTimeout(res, 25));
+      return Buffer.from(ui.msgs.find((m) => m.type === 'dmx').data, 'base64')[0];
+    };
+    pl.w.send(frame(100)); await new Promise((res) => setTimeout(res, 120));
+    assert.equal(await dmx(), 100);
+    ui.w.send(frame(200)); await new Promise((res) => setTimeout(res, 60));
+    pl.w.send(frame(100)); await new Promise((res) => setTimeout(res, 120));
+    assert.equal(await dmx(), 200); // اليدوي ليه الأولوية
+    ui.w.send(Buffer.from([3])); pl.w.send(frame(100)); await new Promise((res) => setTimeout(res, 120));
+    assert.equal(await dmx(), 100); // اليدوي وقف: فيديو المحرّك يرجع
+    // مسح الملف المختار
+    ui.w.send(JSON.stringify({ type: 'action', action: { type: 'setVideo', video: { file: 'حفلة.mp4' } } }));
+    await new Promise((res) => setTimeout(res, 60));
+    ui.w.send(JSON.stringify({ type: 'cmd', cmd: 'mediaDelete', name: 'حفلة.mp4' }));
+    await new Promise((res) => setTimeout(res, 150));
+    assert.ok(!fs.existsSync(path.join(dir, 'media', 'حفلة.mp4')));
+    assert.equal(ui.msgs.filter((m) => m.type === 'action' && m.action.type === 'setVideo').pop().action.video.file, '');
+    pl.w.close(); await new Promise((res) => setTimeout(res, 100));
+    assert.equal(ui.msgs.filter((m) => m.type === 'players').pop().n, 0);
+    ui.w.close();
+  } finally { await app.close(); }
+});
+
 console.log(`\n${passed} اختبار ناجح`);
 // لو فيه حاجة لسه مفتوحة (منفذ أو مؤقت) ما تمنعش البرنامج إنه يخلص
 setTimeout(() => process.exit(process.exitCode ?? 0), 500).unref();

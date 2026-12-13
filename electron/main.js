@@ -12,6 +12,21 @@ const ALLOWED = new Set(['media', 'midi', 'midiSysex', 'display-capture', 'fulls
 
 let engine = null;
 let win = null;
+let playerWin = null;
+
+// مشغّل فيديو المحرّك: نافذة مخفية بتشغّل ملف الفيديو المحفوظ وتبعته للمحرّك،
+// علشان الفيديو يفضل شغال حتى لو الواجهة اتقفلت أو البرنامج متصغّر
+function startPlayer() {
+  playerWin = new BrowserWindow({
+    show: false, width: 320, height: 240, skipTaskbar: true,
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' },
+  });
+  playerWin.webContents.setAudioMuted(true);
+  playerWin.on('closed', () => { playerWin = null; });
+  // لو النافذة وقعت لأي سبب نرجّعها
+  playerWin.webContents.on('render-process-gone', () => { try { playerWin.destroy(); } catch {} setTimeout(startPlayer, 2000); });
+  playerWin.loadURL(`http://localhost:${engine.port}/player`).catch(() => {});
+}
 
 if (!app.requestSingleInstanceLock()) app.quit();
 app.on('second-instance', () => {
@@ -250,7 +265,8 @@ async function boot() {
     if (launchedAtLogin() && settings.minimized) { win.maximize(); win.minimize(); }
     else { win.maximize(); win.show(); }
   });
-  win.on('closed', () => { win = null; });
+  win.on('closed', () => { win = null; app.quit(); }); // النافذة المخفية ما تمنعش الخروج
+  startPlayer();
   await win.loadURL(`http://localhost:${engine.port}`);
   setupUpdater();
 }

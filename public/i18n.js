@@ -434,6 +434,14 @@ const EN = {
   'رادار': 'Radar', 'لفّات في الثانية': 'Turns per second', 'طول الذيل': 'Tail length', 'دواير': 'Rings', 'نقط بتظهر': 'Blips',
   'نقط مية': 'Ripples', 'نقط في الثانية': 'Drops per second', 'سرعة الموجة': 'Wave speed', 'العمر': 'Lifetime', 'نقطة مع كل ضربة': 'Drop on every beat',
   'سحاب ودخان': 'Clouds & smoke', 'التفاصيل': 'Detail', 'التباين': 'Contrast', 'ألوان الباليتة': 'Palette colors', 'إضاءة بس': 'Brightness only',
+  // فيديو المحرّك
+  '🎞 فيديو المحرّك': '🎞 Engine video', '— من غير فيديو —': '— No video —', '⬆ رفع فيديو': '⬆ Upload video', 'تشغيل': 'Play',
+  '⏮ من الأول': '⏮ Restart', 'مسح الملف': 'Delete file', 'مسح الملف من المحرّك؟': 'Delete the file from the engine?',
+  'جاري رفع الفيديو…': 'Uploading video…', 'تعذّر رفع الفيديو: ': 'Could not upload the video: ',
+  'نوع الملف مش مدعوم (mp4 / webm / mov / mkv)': 'File type not supported (mp4 / webm / mov / mkv)',
+  'المصدر اليدوي مشترك بين كل طبقات الفيديو، ويُشغَّل من هذه النافذة (لازم تفضل مفتوحة).': 'The manual source is shared by all video layers and runs from this window (keep it open).',
+  'بيشتغل من المشغّل المخفي في البرنامج، حتى لو قفلت الواجهة. الكاميرا أو الملف اليدوي ليهم الأولوية لو اشتغلوا.': 'Played by the hidden player inside the app, even with the UI closed. A camera or manual file takes priority while running.',
+  'مفيش مشغّل مخفي: الواجهة دي هي اللي بتشغّله دلوقتي. افتح صفحة /player على جهاز المحرّك أو استخدم نسخة سطح المكتب علشان يشتغل من غير واجهة.': 'No hidden player: this UI is playing it right now. Open the /player page on the engine computer, or use the desktop app, to play it without a UI.',
 };
 
 // كلمات بتتغير جوه أي نص (أسماء افتراضية وفواصل عربية)

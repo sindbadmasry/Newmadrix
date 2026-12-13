@@ -46,12 +46,26 @@ const PUBLIC = path.join(ROOT, 'public');
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2', '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.ogv': 'video/ogg', '.mkv': 'video/x-matroska',
 };
+export const MEDIA_EXT = new Set(['.mp4', '.m4v', '.webm', '.mov', '.ogv', '.mkv']);
+// اسم ملف آمن جوه مجلد media (من غير مسارات)
+export function mediaName(n) {
+  n = path.basename(String(n || '')).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim();
+  return n && !n.startsWith('.') && MEDIA_EXT.has(path.extname(n).toLowerCase()) ? n.slice(0, 200) : '';
+}
 const PATCH_ACTIONS = new Set(['setMatrix', 'addSegment', 'setSegment', 'removeSegment', 'autoPatch', 'replaceShow']);
 const isLoopback = (a) => a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
 
 export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT, 'data', 'show.json'), authFile, isLocal = isLoopback, clock = () => new Date(), log = console.log } = {}) {
   const auth = new Auth(authFile || path.join(path.dirname(showFile), 'auth.json'));
+  const mediaDir = path.join(path.dirname(showFile), 'media');
+  const listMedia = () => {
+    try {
+      return fs.readdirSync(mediaDir).filter((n) => mediaName(n) === n)
+        .map((name) => ({ name, size: fs.statSync(path.join(mediaDir, name)).size })).sort((a, b) => a.name.localeCompare(b.name));
+    } catch { return []; }
+  };
   // ---------- تحميل / حفظ العرض ----------
   let show;
   try { show = normalizeShow(JSON.parse(fs.readFileSync(showFile, 'utf8'))); }
@@ -77,6 +91,7 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
   let patch = buildPatch(show);
   let audio = { level: 0, bass: 0, mid: 0, treble: 0, bands: [] };
   const inputs = { video: null };
+  let manualVideoAt = -1e9; // آخر مرة واجهة بعتت فيديو يدوي (كاميرا/ملف) — ليه الأولوية على فيديو المحرّك
   let fade = null; // { from, to, start, dur }
   const cue = { active: false, index: -1, nextAt: 0, nextBeat: 0 };
   const stats = { fps: 0, frames: 0, lastStat: Date.now() };
@@ -267,7 +282,50 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
       res.writeHead(200, { 'content-type': 'application/json', 'content-disposition': 'attachment; filename="show.json"' });
       return res.end(JSON.stringify(show, null, 1));
     }
-    const page = url === '/' ? 'index.html' : url === '/m' || url === '/m/' ? 'mobile.html' : url; // /m = صفحة الموبايل
+    const allowed = () => !auth.enabled || isLocal(req.socket.remoteAddress) || auth.hasToken(new URL(req.url, 'http://x').searchParams.get('token'));
+    if (url === '/api/media') {
+      if (!allowed()) { res.writeHead(401); return res.end('password required'); }
+      if (req.method === 'GET') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(listMedia())); }
+      if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
+      if (auth.locked) { res.writeHead(423); return res.end('locked'); }
+      const name = mediaName(new URL(req.url, 'http://x').searchParams.get('name'));
+      if (!name) { res.writeHead(400); return res.end('bad name'); }
+      fs.mkdirSync(mediaDir, { recursive: true });
+      const tmp = path.join(mediaDir, `.${name}.${process.pid}.part`);
+      const outF = fs.createWriteStream(tmp);
+      let size = 0, failed = false;
+      req.on('data', (c) => { size += c.length; if (size > 4 * 1024 ** 3 && !failed) { failed = true; req.destroy(); } });
+      req.pipe(outF);
+      outF.on('finish', () => {
+        if (failed) { fs.rm(tmp, () => {}); return; }
+        fs.rename(tmp, path.join(mediaDir, name), (e) => {
+          res.writeHead(e ? 500 : 200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify(e ? { error: e.message } : { name, size }));
+          if (!e) broadcast({ type: 'media', list: listMedia() });
+        });
+      });
+      req.on('error', () => fs.rm(tmp, () => {}));
+      return;
+    }
+    if (url.startsWith('/media/')) {
+      if (!allowed()) { res.writeHead(401); return res.end(); }
+      const name = mediaName(url.slice(7));
+      const file = name && path.join(mediaDir, name);
+      let st; try { st = file && fs.statSync(file); } catch {}
+      if (!st) { res.writeHead(404); return res.end('not found'); }
+      const type = MIME[path.extname(name).toLowerCase()] || 'application/octet-stream';
+      const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+      if (m && (m[1] || m[2])) { // الفيديو بيطلب أجزاء (للّف والتقديم)
+        let a = m[1] ? +m[1] : st.size - +m[2], b = m[1] && m[2] ? +m[2] : st.size - 1;
+        a = Math.max(0, a); b = Math.min(st.size - 1, b);
+        if (a > b) { res.writeHead(416, { 'content-range': `bytes */${st.size}` }); return res.end(); }
+        res.writeHead(206, { 'content-type': type, 'accept-ranges': 'bytes', 'content-range': `bytes ${a}-${b}/${st.size}`, 'content-length': b - a + 1 });
+        return fs.createReadStream(file, { start: a, end: b }).pipe(res);
+      }
+      res.writeHead(200, { 'content-type': type, 'accept-ranges': 'bytes', 'content-length': st.size });
+      return fs.createReadStream(file).pipe(res);
+    }
+    const page = url === '/' ? 'index.html' : url === '/m' || url === '/m/' ? 'mobile.html' : url === '/player' ? 'player.html' : url; // /m = صفحة الموبايل
     const file = path.normalize(path.join(PUBLIC, page));
     if (!file.startsWith(PUBLIC)) { res.writeHead(403); return res.end(); }
     fs.readFile(file, (err, data) => {
@@ -284,9 +342,11 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
     for (const c of wss.clients) if (c !== except && c.authed && c.readyState === 1) c.send(s);
   }
 
+  const players = () => [...wss.clients].filter((c) => c.isPlayer && c.authed && c.readyState === 1).length;
+  const sendPlayers = () => broadcast({ type: 'players', n: players() });
   function sendState(ws) {
     ws.send(JSON.stringify({
-      type: 'state', show, local: ws.isLocal, locked: auth.locked,
+      type: 'state', show, local: ws.isLocal, locked: auth.locked, players: players(), media: listMedia(),
       ...(ws.isLocal ? { auth: { enabled: auth.enabled }, lan: lanAddresses(server.address().port) } : {}),
     }));
   }
@@ -297,6 +357,7 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
     ws.authed = ws.isLocal || !auth.enabled;
     if (ws.authed) sendState(ws);
     else ws.send(JSON.stringify({ type: 'auth', required: true }));
+    ws.on('close', () => { if (ws.isPlayer) { inputs.video = null; sendPlayers(); } });
     ws.on('message', (raw, isBinary) => {
       // جهاز تاني لسه مدخلش كلمة السر: مفيش غير رسالة الدخول
       if (!ws.authed) {
@@ -311,15 +372,26 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
       }
       if (isBinary) {
         // إطار فيديو من الواجهة: [2][w][h][rgb...] أو [3] لإيقاف المصدر
-        const b = raw;
+        // فيديو المحرّك (من المشغّل) بيقف لو فيه مصدر يدوي شغال من واجهة
+        const b = raw, engineSrc = ws.isPlayer || ws.enginePlayer;
+        if (auth.locked && !engineSrc) return;
         if (b[0] === 2 && b.length >= 5) {
+          if (engineSrc && now() - manualVideoAt < 1000) return;
           const w = b.readUInt16LE(1), h = b.readUInt16LE(3);
-          if (b.length === 5 + w * h * 3) inputs.video = { w, h, data: new Uint8Array(b.buffer, b.byteOffset + 5, w * h * 3) };
-        } else if (b[0] === 3) inputs.video = null;
+          if (b.length === 5 + w * h * 3) {
+            inputs.video = { w, h, data: new Uint8Array(b.buffer, b.byteOffset + 5, w * h * 3) };
+            if (!engineSrc) manualVideoAt = now();
+          }
+        } else if (b[0] === 3) {
+          if (!engineSrc) manualVideoAt = -1e9;
+          if (!engineSrc || now() - manualVideoAt >= 1000) inputs.video = null;
+        } else if (b[0] === 4) ws.enginePlayer = true;  // الواجهة هتشغّل فيديو المحرّك (مفيش مشغّل مخفي)
+        else if (b[0] === 5) ws.enginePlayer = false;
         return;
       }
       let m;
       try { m = JSON.parse(raw); } catch { return; }
+      if (m.type === 'hello' && m.role === 'player') { ws.isPlayer = true; sendPlayers(); return; }
       if (m.type === 'action') {
         const a = m.action;
         if (auth.locked && !lockedAllowed(a)) {
@@ -352,6 +424,12 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
           if (r.ok) broadcast({ type: 'lockInfo', locked: false });
           else ws.send(JSON.stringify({ type: 'unlockFail', wait: r.wait || 0 }));
         }
+        if (m.cmd === 'mediaDelete') {
+          const name = mediaName(m.name);
+          if (name) fs.rm(path.join(mediaDir, name), { force: true }, () => broadcast({ type: 'media', list: listMedia() }));
+          if (name && show.video.file === name) { const a = { type: 'setVideo', video: { file: '' } }; show = applyAction(show, a); broadcast({ type: 'action', action: a }); scheduleSave(); }
+        }
+        if (m.cmd === 'videoRestart') broadcast({ type: 'videoRestart' });
         if (m.cmd === 'autoFade') startFade(show.crossfader < 0.5 ? 1 : 0, Number(m.dur) || 0);
         if (m.cmd === 'goPlace') goPlace(m.place | 0, Number(m.dur) || 0);
         if (m.cmd === 'cueGo') { cue.active = true; cueStart(cue.index < 0 ? 0 : cue.index + 1); }
