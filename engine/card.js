@@ -52,7 +52,8 @@ export async function exportCard(show, cardIn, { outDir, recDir, fps = 40, bpm =
         else if (m.type === 'error') reject(new Error(m.message));
       });
       w.on('error', reject);
-      w.on('exit', (code) => { if (code) reject(new Error(`bake worker exited (${code})`)); });
+      // reject بعد resolve مالوش أثر: كده لو الـ Worker وقف من غير ما يقول "خلصت" بنعرف
+      w.on('exit', (code) => reject(new Error(`bake worker stopped early (exit ${code})`)));
     });
   }
   for (const it of items) if (it.copy) it.seconds = (await recordingInfo(path.join(root, it.file))).seconds;

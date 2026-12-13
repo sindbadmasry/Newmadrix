@@ -36,12 +36,18 @@ function usbPortRecording(out, path) { return out.ports.get(path).port.port.reco
 
 // كل اختبار له حد أقصى للوقت: لو علّق، بيطبع اسمه ويكمّل بدل ما البناء يفضل واقف
 const TEST_TIMEOUT = 30000;
+let current = '';
+// لو البرنامج خرج فجأة (أو حصل خطأ برّه أي اختبار) نطبع اسم الاختبار — كتابة متزامنة علشان ما تضيعش على ويندوز
+process.on('exit', (code) => { if (code && current) fs.writeSync(2, `\n[exit ${code}] while running: ${current}\n`); });
+process.on('uncaughtException', (e) => { fs.writeSync(2, `\n[uncaught in ${current}] ${e && e.stack || e}\n`); process.exitCode = 1; });
+process.on('unhandledRejection', (e) => { fs.writeSync(2, `\n[unhandled rejection in ${current}] ${e && e.stack || e}\n`); process.exitCode = 1; });
 async function test(name, fn) {
+  current = name;
   let timer;
   const limit = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`علّق أكتر من ${TEST_TIMEOUT / 1000} ثانية`)), TEST_TIMEOUT); });
   try { await Promise.race([fn(), limit]); passed++; console.log('✓', name); }
   catch (e) { console.error('✗', name, '\n ', e); process.exitCode = 1; }
-  finally { clearTimeout(timer); }
+  finally { clearTimeout(timer); current = ''; }
 }
 
 await test('Art-Net ArtDmx packet layout', () => {
