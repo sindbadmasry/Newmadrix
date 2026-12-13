@@ -13,5 +13,6 @@ export const REMOTE_HELP = [
   ['zone/N/place M', 'مشهد منطقة رقم N (0 = إطفاء)'],
   ['layer/A/N/opacity 0..1', 'شفافية طبقة (A أو B، رقم الطبقة من 1)'],
   ['layer/A/N/on 0|1', 'تشغيل/إطفاء طبقة'],
+  ['rec/start · rec/stop', 'تسجيل الخرج / إيقاف التسجيل والتشغيل'],
   ['tc <sec>', 'وقت Timecode للتايم لاين (OSC بس)'],
 ];

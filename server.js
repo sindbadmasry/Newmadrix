@@ -20,6 +20,7 @@ function universeLabel(x) {
 }
 import { ArtnetInput } from './engine/input.js';
 import { OscServer } from './engine/osc.js';
+import { RecWriter, RecPlayer } from './engine/recorder.js';
 import { touchesScript } from './engine/script.js';
 import { renderTest, TEST_MODES } from './engine/testpattern.js';
 import { discover } from './engine/discovery.js';
@@ -49,6 +50,11 @@ const MIME = {
   '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
   '.woff2': 'font/woff2', '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.ogv': 'video/ogg', '.mkv': 'video/x-matroska',
 };
+// اسم ملف تسجيل آمن
+export function recName(n) {
+  n = path.basename(String(n || '')).replace(/\.amrec$/i, '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim().slice(0, 120);
+  return n && !n.startsWith('.') ? `${n}.amrec` : '';
+}
 export const MEDIA_EXT = new Set(['.mp4', '.m4v', '.webm', '.mov', '.ogv', '.mkv']);
 // اسم ملف آمن جوه مجلد media (من غير مسارات)
 export function mediaName(n) {
@@ -61,6 +67,13 @@ const isLoopback = (a) => a === '127.0.0.1' || a === '::1' || a === '::ffff:127.
 export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT, 'data', 'show.json'), authFile, isLocal = isLoopback, clock = () => new Date(), log = console.log } = {}) {
   const auth = new Auth(authFile || path.join(path.dirname(showFile), 'auth.json'));
   const mediaDir = path.join(path.dirname(showFile), 'media');
+  const recDir = path.join(path.dirname(showFile), 'recordings');
+  const listRecs = () => {
+    try {
+      return fs.readdirSync(recDir).filter((n) => n.endsWith('.amrec') && recName(n) === n)
+        .map((name) => { const s = fs.statSync(path.join(recDir, name)); return { name, size: s.size, at: s.mtimeMs }; }).sort((a, b) => b.at - a.at);
+    } catch { return []; }
+  };
   const listMedia = () => {
     try {
       return fs.readdirSync(mediaDir).filter((n) => mediaName(n) === n)
@@ -164,6 +177,7 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
     if (st.output && !show.output.enabled) engineAction({ type: 'setOutput', key: 'enabled', value: true });
     if (st.action === 'place') runEvent({ action: 'place', place: st.place }, true);
     if (st.action === 'cues') runEvent({ action: 'cues' }, true);
+    if (st.action === 'recording' && st.rec) playStart(st.rec, true);
     if (st.action === 'schedule') for (const e of catchUpEvents(show.schedule, clock())) runEvent(e, true);
     // الحدث اللي ميعاده الدقيقة دي اتطبق خلاص بالـ catch-up
     const d = clock(); schedMinute = `${d.toDateString()} ${d.getHours()}:${d.getMinutes()}`;
@@ -237,6 +251,10 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
         return false;
       }
       case 'tc': onTimecode('osc', n(0), 0); return true;
+      case 'rec':
+        if (parts[1] === 'start') { if (!args.length || n(0) >= 0.5) recStart(); return true; }
+        if (parts[1] === 'stop') { if (!args.length || n(0) >= 0.5) { recStop(); playStop(); } return true; }
+        return false;
     }
     return false;
   }
@@ -246,6 +264,51 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
   });
   const syncOsc = () => osc.setPort(!!show.remote.osc, show.remote.oscPort);
   syncOsc();
+
+  // ---------- التسجيل والتشغيل المستقل ----------
+  const rec = { writer: null, name: '', player: null, playName: '', frame: null, loop: false };
+  const recInfo = () => ({
+    type: 'rec', list: listRecs(),
+    recording: rec.writer ? { name: rec.name, secs: rec.writer.ms / 1000, bytes: rec.writer.bytes, error: rec.writer.error || null } : null,
+    playing: rec.player ? { name: rec.playName, secs: rec.player.pos, loop: rec.loop } : null,
+  });
+  const sendRec = () => broadcast(recInfo());
+  async function recStop() {
+    if (!rec.writer) return;
+    const w = rec.writer; rec.writer = null;
+    await w.close();
+    sendRec();
+  }
+  function recStart(name) {
+    if (rec.writer || rec.player) return 'وقّف التسجيل أو التشغيل الحالي الأول';
+    const file = recName(name || `تسجيل ${new Date().toISOString().slice(0, 19).replace('T', ' ').replace(/:/g, '-')}`);
+    if (!file) return 'اسم مش صالح';
+    fs.mkdirSync(recDir, { recursive: true });
+    rec.writer = new RecWriter(path.join(recDir, file), { fps: show.fps });
+    rec.name = file;
+    sendRec();
+    return null;
+  }
+  function playStop() {
+    if (!rec.player) return;
+    rec.player.stop(); rec.player = null; rec.frame = null;
+    sendRec();
+  }
+  function playStart(name, loop) {
+    const file = recName(name);
+    if (!file || !fs.existsSync(path.join(recDir, file))) return 'التسجيل مش موجود';
+    if (rec.writer) return 'وقّف التسجيل الأول';
+    playStop();
+    rec.loop = !!loop; rec.playName = file;
+    const p = new RecPlayer(path.join(recDir, file), {
+      loop, onFrame: (u) => { rec.frame = u; },
+      onEnd: () => { if (rec.player === p) playStop(); },
+      onError: (e) => { log('تعذّر تشغيل التسجيل:', e.message); if (rec.player === p) playStop(); },
+    });
+    rec.player = p;
+    sendRec();
+    return null;
+  }
 
   // ---------- التحكم من كونسول إضاءة (Art-Net In) ----------
   const dmxIn = { last: [], fadeTime: 2 };
@@ -307,7 +370,10 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
     // نملأ قنوات DMX دائمًا (لشاشة المراقبة)، ونرسل فقط لو الإرسال شغال
     // أنماط الاختبار بدون جاما حتى تظهر القيم كما هي (255)
     fillDmx(patch, frame, test.mode !== 'off' ? 1 : Number(show.output.gamma) || 1);
-    if (show.output.enabled) output.send(patch.universes, Number(show.output.sacnPriority) || 100);
+    if (rec.writer) rec.writer.write(patch.universes, t);
+    // أثناء تشغيل تسجيل: الخرج من التسجيل بدل المؤثرات
+    if (show.output.enabled) output.send(rec.player && rec.frame ? rec.frame : patch.universes, Number(show.output.sacnPriority) || 100);
+    if ((rec.writer || rec.player) && t - (rec.lastSent || 0) > 1) { rec.lastSent = t; sendRec(); }
 
     if (t - lastPreview >= 1 / 30 && wss.clients.size) {
       lastPreview = t;
@@ -383,6 +449,7 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
           places: show.storage.map((p, i) => (p ? { n: i + 1, name: p.name } : null)).filter(Boolean),
           zones: show.zones.map((z, i) => ({ n: i + 1, name: z.name, place: z.place + 1 })),
           timecode: { source: show.timeline.source, running: tcRunning(), pos: tcPos() },
+          recording: !!rec.writer, playing: rec.player ? rec.playName : null,
         }));
       }
       const q = new URL(req.url, 'http://x').searchParams;
@@ -414,6 +481,14 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
       });
       req.on('error', () => fs.rm(tmp, () => {}));
       return;
+    }
+    if (url.startsWith('/recordings/')) {
+      if (!allowed()) { res.writeHead(401); return res.end(); }
+      const name = recName(url.slice(12));
+      const file = name && path.join(recDir, name);
+      if (!name || name !== url.slice(12) || !fs.existsSync(file)) { res.writeHead(404); return res.end('not found'); }
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}` });
+      return fs.createReadStream(file).pipe(res);
     }
     if (url.startsWith('/media/')) {
       if (!allowed()) { res.writeHead(401); return res.end(); }
@@ -540,6 +615,15 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
         }
         if (m.cmd === 'tc' && ['mtc', 'ltc'].includes(m.src)) onTimecode(m.src, Number(m.time), Number(m.rate) || 0);
         if (m.cmd === 'oscStatus') ws.send(JSON.stringify({ type: 'oscStatus', on: !!osc.sock, port: osc.port, error: osc.error, packets: osc.packets }));
+        if (m.cmd === 'recStart') { const e = recStart(m.name); if (e) ws.send(JSON.stringify({ type: 'error', message: e })); }
+        if (m.cmd === 'recStop') recStop();
+        if (m.cmd === 'recPlay') { const e = playStart(m.name, m.loop); if (e) ws.send(JSON.stringify({ type: 'error', message: e })); }
+        if (m.cmd === 'recPlayStop') playStop();
+        if (m.cmd === 'recList') ws.send(JSON.stringify(recInfo()));
+        if (m.cmd === 'recDelete') {
+          const name = recName(m.name);
+          if (name && name !== rec.name && name !== rec.playName) fs.rm(path.join(recDir, name), { force: true }, sendRec);
+        }
         if (m.cmd === 'videoRestart') broadcast({ type: 'videoRestart' });
         if (m.cmd === 'autoFade') startFade(show.crossfader < 0.5 ? 1 : 0, Number(m.dur) || 0);
         if (m.cmd === 'goPlace') goPlace(m.place | 0, Number(m.dur) || 0);
@@ -596,6 +680,8 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
         close() {
           running = false;
           saveNow();
+          playStop();
+          if (rec.writer) rec.writer.close();
           artIn.close();
           osc.close();
           output.close();

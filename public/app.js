@@ -77,6 +77,11 @@ function connect() {
     else if (m.type === 'media') { ui.media = m.list; if (ui.tab === 'layers') scheduleRender(); }
     else if (m.type === 'videoRestart') enginePlayer.restart();
     else if (m.type === 'tc') timeline.onEngineTc(m);
+    else if (m.type === 'rec') {
+      const changed = !ui.rec || JSON.stringify(ui.rec.list) !== JSON.stringify(m.list) || !!ui.rec.recording !== !!m.recording || !!ui.rec.playing !== !!m.playing;
+      ui.rec = m;
+      if (ui.tab === 'auto') { if (changed) scheduleRender(); else updateRecStatus(); }
+    }
     else if (m.type === 'oscStatus') { const el = $('#oscStatus'); if (el) el.textContent = m.error ? tr('خطأ: ') + m.error : m.on ? tr(`شغال على المنفذ ${m.port} · ${m.packets} رسالة`) : tr('مقفول'); }
   };
 }
@@ -751,6 +756,43 @@ function describeEvent(e) {
   return e.action === 'place' ? `${name}: ${show.storage[e.place]?.name || `${e.place + 1}`}` : name;
 }
 
+// ---------- التسجيل والتشغيل المستقل ----------
+const fmtSecs = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const fmtMB = (n) => (n < 1048576 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`);
+function recStatusText() {
+  const r = ui.rec;
+  if (!r) return '…';
+  if (r.recording) return tr(`⏺ بيسجّل ${r.recording.name} — ${fmtSecs(r.recording.secs)} · ${fmtMB(r.recording.bytes)} قبل الضغط`) + (r.recording.error ? ` · ${r.recording.error}` : '');
+  if (r.playing) return tr(`▶ بيشغّل ${r.playing.name} — ${fmtSecs(r.playing.secs)}`) + (r.playing.loop ? ' 🔁' : '');
+  return tr('مفيش تسجيل أو تشغيل دلوقتي');
+}
+function updateRecStatus() { const el = $('#recStatus'); if (el) el.textContent = recStatusText(); }
+function renderRecordings() {
+  if (!ui.rec) setTimeout(() => send({ type: 'cmd', cmd: 'recList' }), 0);
+  const r = ui.rec || { list: [] }, busy = !!(r.recording || r.playing);
+  const nameIn = h('input', { type: 'text', placeholder: 'اسم التسجيل (اختياري)', style: 'width:200px' });
+  const tk = (() => { try { return !ui.local && localStorage.getItem('am-token') ? `?token=${encodeURIComponent(localStorage.getItem('am-token'))}` : ''; } catch { return ''; } })();
+  return h('fieldset', { style: 'grid-column:1/-1' }, h('legend', {}, '⏺ تسجيل الخرج والتشغيل المستقل'),
+    h('div', { class: 'row' },
+      r.recording
+        ? h('button', { class: 'toggle danger on', onclick: () => send({ type: 'cmd', cmd: 'recStop' }) }, '⏹ إيقاف التسجيل')
+        : [nameIn, h('button', { class: 'toggle danger', disabled: busy, onclick: () => send({ type: 'cmd', cmd: 'recStart', name: nameIn.value.trim() }) }, '⏺ تسجيل')],
+      r.playing && h('button', { onclick: () => send({ type: 'cmd', cmd: 'recPlayStop' }) }, '⏹ إيقاف التشغيل'),
+      h('span', { id: 'recStatus', class: 'muted' }, recStatusText()),
+    ),
+    r.list.length ? h('table', {}, h('thead', {}, h('tr', {}, ['التسجيل', 'الحجم', ''].map((t) => h('th', {}, t)))),
+      h('tbody', {}, r.list.map((x) => h('tr', { class: r.playing && r.playing.name === x.name ? 'current' : '' },
+        h('td', { 'data-no-tr': '' }, x.name), h('td', {}, fmtMB(x.size)),
+        h('td', {},
+          h('button', { class: 'small', disabled: !!r.recording, onclick: () => send({ type: 'cmd', cmd: 'recPlay', name: x.name, loop: false }) }, '▶ تشغيل'), ' ',
+          h('button', { class: 'small', disabled: !!r.recording, onclick: () => send({ type: 'cmd', cmd: 'recPlay', name: x.name, loop: true }) }, '🔁 متكرر'), ' ',
+          h('a', { href: `/recordings/${encodeURIComponent(x.name)}${tk}`, download: x.name }, h('button', { class: 'small' }, '⬇ تنزيل')), ' ',
+          h('button', { class: 'small del', disabled: busy && (r.playing?.name === x.name || r.recording?.name === x.name), onclick: () => confirm(tr('مسح التسجيل؟')) && send({ type: 'cmd', cmd: 'recDelete', name: x.name }) }, '✕')))))) : null,
+    h('p', { class: 'hint' }, 'التسجيل بيحفظ قنوات DMX اللي خارجة بالظبط (كل المؤثرات والمشاهد والانتقالات). التشغيل بيبعتها زي ما هي بدل المؤثرات — لازم "الإرسال" يكون شغال. ',
+      'ممكن كمان تشغّله من غير البرنامج خالص على أي جهاز عليه Node.js (زي Raspberry Pi): ', h('code', { dir: 'ltr', 'data-no-tr': '' }, 'node player.js show.amrec --loop')),
+  );
+}
+
 function renderAuto() {
   const st = show.startup;
   const ne = nextEvent(show.schedule, new Date());
@@ -774,6 +816,8 @@ function renderAuto() {
     h('fieldset', {}, h('legend', {}, 'أول ما البرنامج يفتح'),
       h('label', { class: 'param' }, h('span', {}, 'يشغّل'), h('select', { onchange: (e) => act({ type: 'setStartup', key: 'action', value: e.target.value }, true) }, opts(STARTUP_ACTIONS, st.action))),
       st.action === 'place' ? h('label', { class: 'param' }, h('span', {}, 'المشهد'), h('select', { onchange: (e) => act({ type: 'setStartup', key: 'place', value: +e.target.value }) }, opts(placeOptions(), st.place))) : null,
+      st.action === 'recording' ? h('label', { class: 'param' }, h('span', {}, 'التسجيل'), h('select', { onchange: (e) => act({ type: 'setStartup', key: 'rec', value: e.target.value }) },
+        opts([['', tr('اختار تسجيل')], ...((ui.rec && ui.rec.list) || []).map((r) => [r.name, r.name])], st.rec || ''))) : null,
       h('label', { class: 'param' }, h('span', {}, 'يبدأ الإرسال لوحده'), h('input', { type: 'checkbox', checked: st.output, onchange: (e) => act({ type: 'setStartup', key: 'output', value: e.target.checked }) })),
       h('p', { class: 'hint' }, '"اللي المفروض شغال حسب الجدول": لو الكهربا قطعت ورجعت، البرنامج بيشوف آخر مواعيد في الجدول ويشغّل اللي المفروض يكون شغال دلوقتي.'),
     ),
@@ -784,6 +828,7 @@ function renderAuto() {
         h('p', { class: 'hint' }, 'مع "يبدأ الإرسال لوحده" والجدول، الشاشة بتشتغل لوحدها كل ما الكمبيوتر يفتح من غير ما حد يلمسه. فعّل كمان الدخول التلقائي لويندوز من غير كلمة سر.'),
       ] : h('p', { class: 'hint' }, 'الاختيار ده موجود في نسخة ويندوز المثبّتة أو المحمولة (ArabMatrix.exe)، مش في المتصفح.'),
     ),
+    renderRecordings(),
     h('fieldset', { style: 'grid-column:1/-1' }, h('legend', {}, 'جدول المواعيد'),
       h('div', { class: 'row' },
         h('span', { class: 'muted' }, ne ? `الحدث الجاي: ${describeEvent(ne.e)} — ${dayFmt(ne.at)}` : 'مفيش مواعيد.'),

@@ -4,9 +4,11 @@
   "description": "LED pixel-mapping lighting controller with Art-Net and sACN output",
   "type": "module",
   "main": "electron/main.js",
+  "bin": { "arabmatrix-play": "player.js" },
   "scripts": {
     "start": "node server.js",
     "test": "node test/run.js",
+    "play": "node player.js",
     "app": "electron .",
     "icon": "node build/make-icon.js",
     "dist": "electron-builder --win --x64 --publish never"
@@ -35,6 +37,7 @@
     },
     "files": [
       "server.js",
+      "player.js",
       "engine/**",
       "public/**",
       "electron/**",

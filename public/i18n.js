@@ -481,6 +481,19 @@ const EN = {
   'كشاف Wash: ديمر + ستروب + RGBW (7 قنوات)': 'Wash light: dimmer + strobe + RGBW (7 ch)', 'جهاز CMY': 'CMY fixture',
   'ترتيب القنوات': 'Channel layout', 'الجهاز / القنوات': 'Fixture / channels', 'ترتيب حر…': 'Custom layout…',
   'ترتيب القنوات (حرف لكل قناة):\nR G B أحمر/أخضر/أزرق · W أبيض · A كهرماني · U بنفسجي UV · C M Y · D ديمر · S ستروب مفتوح · F ثابت 255 · 0 ثابت صفر\nمثال: DRGBWS00': 'Channel layout (one letter per channel):\nR G B red/green/blue · W white · A amber · U UV · C M Y · D dimmer · S strobe open · F fixed 255 · 0 fixed zero\nExample: DRGBWS00',
+  // التسجيل والتشغيل المستقل
+  'تشغيل تسجيل (متكرر)': 'Play a recording (loop)', 'التسجيل': 'Recording', 'اختار تسجيل': 'Choose a recording',
+  '⏺ تسجيل الخرج والتشغيل المستقل': '⏺ Output recording & standalone playback', 'اسم التسجيل (اختياري)': 'Recording name (optional)',
+  '⏹ إيقاف التسجيل': '⏹ Stop recording', '⏺ تسجيل': '⏺ Record', '⏹ إيقاف التشغيل': '⏹ Stop playback',
+  '▶ تشغيل': '▶ Play', '🔁 متكرر': '🔁 Loop', '⬇ تنزيل': '⬇ Download', 'مسح التسجيل؟': 'Delete the recording?', 'الحجم': 'Size',
+  'مفيش تسجيل أو تشغيل دلوقتي': 'Not recording or playing',
+  '⏺ بيسجّل ${n} — ${t} · ${s} قبل الضغط': '⏺ Recording ${1} — ${2} · ${3} before compression',
+  '▶ بيشغّل ${n} — ${t}': '▶ Playing ${1} — ${2}',
+  'التسجيل بيحفظ قنوات DMX اللي خارجة بالظبط (كل المؤثرات والمشاهد والانتقالات). التشغيل بيبعتها زي ما هي بدل المؤثرات — لازم "الإرسال" يكون شغال. ': 'A recording stores the exact DMX output (all effects, scenes and transitions). Playback sends it as-is instead of the effects; "Output" must be on. ',
+  'ممكن كمان تشغّله من غير البرنامج خالص على أي جهاز عليه Node.js (زي Raspberry Pi): ': 'It can also play without the app on any machine with Node.js (e.g. a Raspberry Pi): ',
+  'تسجيل الخرج / إيقاف التسجيل والتشغيل': 'Record output / stop recording and playback',
+  'وقّف التسجيل أو التشغيل الحالي الأول': 'Stop the current recording or playback first', 'اسم مش صالح': 'Invalid name',
+  'التسجيل مش موجود': 'Recording not found', 'وقّف التسجيل الأول': 'Stop recording first',
 };
 
 // كلمات بتتغير جوه أي نص (أسماء افتراضية وفواصل عربية)

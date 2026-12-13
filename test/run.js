@@ -1442,6 +1442,83 @@ await test('fixture library: channel layouts (dimmer, white, amber, UV, strobe, 
   assert.equal(p.channels, 1000);
 });
 
+await test('recording: write/read round trip, timed playback, engine record + play, CLI player', async () => {
+  const { RecWriter, readRecording, RecPlayer, recordingInfo } = await import('../engine/recorder.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'am-rec-'));
+  const file = path.join(dir, 'a.amrec');
+  const w = new RecWriter(file, { fps: 40 });
+  let U = [{ protocol: 'artnet', ip: '127.0.0.1', universe: 3, data: new Uint8Array(512) }];
+  for (let f = 0; f < 20; f++) {
+    if (f === 10) U = [...U, { protocol: 'ddp', ip: '10.0.0.9', universe: 0, bpp: 3, data: new Uint8Array(30) }]; // الباتش اتغير
+    U[0].data[0] = f; if (U[1]) U[1].data[29] = 200 + f;
+    w.write(U, 5 + f * 0.025);
+  }
+  await w.close();
+  const recs = []; for await (const r of readRecording(file)) recs.push(r);
+  assert.equal(recs.filter((r) => r.type === 'header').length, 2);
+  const frames = recs.filter((r) => r.type === 'frame');
+  assert.equal(frames.length, 20);
+  assert.equal(frames[0].ms, 0); assert.equal(frames[19].ms, 475);
+  assert.equal(frames[7].universes[0].data[0], 7);
+  assert.equal(frames[15].universes[1].data[29], 215);
+  assert.deepEqual(await recordingInfo(file), { frames: 20, seconds: 0.475, universes: 2 });
+  assert.ok(fs.statSync(file).size < 20 * 512 / 4, 'compressed');
+  // تشغيل بالتوقيت
+  const got = []; const t0 = performance.now();
+  await new RecPlayer(file, { onFrame: (u) => got.push([performance.now() - t0, u[0].data[0]]) }).done;
+  assert.equal(got.length, 20);
+  assert.ok(got[19][0] >= 440 && got[19][0] < 900, `timing ${got[19][0]}`);
+  // المحرّك: يسجّل ويشغّل
+  const s0 = createShow();
+  s0.matrix = { w: 2, h: 1, d: 1 };
+  s0.decks.A.layers = [{ id: 'a', effect: 'solid', params: { color: '#ff8000' }, opacity: 1, blend: 'normal', on: true }];
+  s0.patch.segments = [{ id: 's', protocol: 'artnet', ip: '127.0.0.1', universe: 7, channel: 1, x: 0, y: 0, w: 2, h: 1, wiring: 'rows', corner: 'tl', order: 'RGB' }];
+  fs.writeFileSync(path.join(dir, 'show.json'), JSON.stringify(s0));
+  const app = await start({ port: 0, host: '127.0.0.1', showFile: path.join(dir, 'show.json'), log: () => {} });
+  const ws = new WebSocket(`ws://127.0.0.1:${app.port}`);
+  const msgs = []; ws.on('message', (d, bin) => { if (!bin) msgs.push(JSON.parse(d)); });
+  await new Promise((r) => ws.once('open', r));
+  const cmd = (c) => ws.send(JSON.stringify({ type: 'cmd', ...c }));
+  const art = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+  const pk = [];
+  art.on('message', (m) => { const p = parseArtDmx(m); if (p && p.universe === 7) pk.push([...p.data.subarray(0, 3)]); });
+  await new Promise((r) => art.bind(6454, '127.0.0.1', r));
+  try {
+    cmd({ cmd: 'recStart', name: '../عرض/الليلة' });
+    await new Promise((r) => setTimeout(r, 400));
+    cmd({ cmd: 'recStop' });
+    await new Promise((r) => setTimeout(r, 200));
+    const list = msgs.filter((m) => m.type === 'rec').pop().list;
+    assert.equal(list.length, 1); assert.equal(list[0].name, 'الليلة.amrec');
+    const info = await recordingInfo(path.join(dir, 'recordings', 'الليلة.amrec'));
+    assert.ok(info.frames >= 8, `frames ${info.frames}`);
+    // تشغيل التسجيل بدل المؤثر (المؤثر دلوقتي أزرق)
+    ws.send(JSON.stringify({ type: 'action', action: { type: 'setParam', deck: 'A', id: 'a', key: 'color', value: '#0000ff' } }));
+    ws.send(JSON.stringify({ type: 'action', action: { type: 'setOutput', key: 'enabled', value: true } }));
+    await new Promise((r) => setTimeout(r, 150));
+    pk.length = 0;
+    cmd({ cmd: 'recPlay', name: 'الليلة.amrec', loop: true });
+    await new Promise((r) => setTimeout(r, 300));
+    assert.ok(pk.length > 3 && pk.slice(-3).every((d) => d[0] === 255 && d[1] === 128 && d[2] === 0), JSON.stringify(pk.slice(-3)));
+    cmd({ cmd: 'recPlayStop' });
+    await new Promise((r) => setTimeout(r, 200));
+    pk.length = 0; await new Promise((r) => setTimeout(r, 150));
+    assert.deepEqual(pk.at(-1), [0, 0, 255]); // رجع للمؤثر
+    assert.equal((await (await fetch(`http://127.0.0.1:${app.port}/recordings/${encodeURIComponent('الليلة.amrec')}`)).arrayBuffer()).byteLength, fs.statSync(path.join(dir, 'recordings', 'الليلة.amrec')).size);
+    assert.equal((await fetch(`http://127.0.0.1:${app.port}/recordings/..%2Fshow.json`)).status, 404);
+    ws.send(JSON.stringify({ type: 'action', action: { type: 'setOutput', key: 'enabled', value: false } }));
+    await new Promise((r) => setTimeout(r, 100));
+    // المشغّل المستقل
+    pk.length = 0;
+    const cli = spawn(process.execPath, [path.join(path.dirname(path.dirname(fileURLToPath(import.meta.url))), 'player.js'), path.join(dir, 'recordings', 'الليلة.amrec')], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let outTxt = ''; cli.stdout.on('data', (d) => { outTxt += d; }); cli.stderr.on('data', (d) => { outTxt += d; });
+    const code = await new Promise((r) => cli.on('close', r));
+    assert.equal(code, 0, outTxt);
+    assert.match(outTxt, /Done/);
+    assert.ok(pk.length >= 8 && pk.every((d) => d[0] === 255 && d[1] === 128), `cli packets ${pk.length}`);
+  } finally { art.close(); ws.close(); await app.close(); }
+});
+
 console.log(`\n${passed} اختبار ناجح`);
 // لو فيه حاجة لسه مفتوحة (منفذ أو مؤقت) ما تمنعش البرنامج إنه يخلص
 setTimeout(() => process.exit(process.exitCode ?? 0), 500).unref();

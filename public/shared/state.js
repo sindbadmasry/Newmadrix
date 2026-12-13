@@ -119,6 +119,7 @@ export function applyAction(s, a) {
       if (a.key === 'action' && STARTUP_ACTIONS.some(([k]) => k === a.value)) s.startup.action = a.value;
       if (a.key === 'place') s.startup.place = Math.max(0, Math.min(PLACES - 1, a.value | 0));
       if (a.key === 'output') s.startup.output = !!a.value;
+      if (a.key === 'rec') s.startup.rec = String(a.value || '').slice(0, 130);
       break;
     case 'addSched':
       if (s.schedule.length < 200) s.schedule.push(newSchedEvent(a.event || {}));
