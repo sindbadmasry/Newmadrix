@@ -3,6 +3,9 @@
 // out: Float32Array(w*h*3) بقيم 0..1
 // ctx: { w, h, t, dt, p (القيم), audio, st (حالة خاصة بالطبقة) }
 
+import { FONTS, TEXT_ANIMS, AREAS, EDGES, areaRows, textMotion, blitText, splitPlanes, revealFn,
+  CLOCK_MODES, PRAYER_METHODS, clockRuns, clockGlyphs } from './textfx.js';
+
 const TAU = Math.PI * 2;
 
 export function hsv(h, s, v) {
@@ -386,9 +389,16 @@ export const EFFECTS = {
   text: {
     name: 'نص متحرك',
     params: [
-      { k: 'text', type: 'text', d: 'مرحبا LED', label: 'النص' },
+      { k: 'text', type: 'text', d: 'مرحبا LED', label: 'النص (Enter = سطر جديد)' },
+      { k: 'font', type: 'select', options: FONTS, d: 'cairo', label: 'الخط' },
+      { k: 'anim', type: 'select', options: TEXT_ANIMS, d: 'scroll', label: 'الحركة' },
       { k: 'color', type: 'color', d: '#ffd000', label: 'اللون' },
       { k: 'speed', type: 'range', min: -60, max: 60, step: 1, d: -15, label: 'السرعة (بكسل/ث)' },
+      { k: 'hold', type: 'range', min: 0, max: 20, step: 0.5, d: 3, label: 'مدة الوقوف (ث)', when: (p) => ['enterstop', 'typewriter'].includes(p.anim) },
+      { k: 'size', type: 'range', min: 0.4, max: 1.2, step: 0.01, d: 0.82, label: 'حجم الحروف' },
+      { k: 'area', type: 'select', options: AREAS, d: 'full', label: 'المكان' },
+      { k: 'edge', type: 'select', options: EDGES, d: 'none', label: 'إطار / ظل' },
+      { k: 'edgeColor', type: 'color', d: '#ff0000', label: 'لون الإطار', when: (p) => p.edge && p.edge !== 'none' },
       { k: 'rainbow', type: 'bool', d: false, label: 'ألوان متغيرة' },
       PAL_PARAM,
       { k: 'bitmap', type: 'hidden', d: null },
@@ -397,21 +407,77 @@ export const EFFECTS = {
       out.fill(0);
       const bm = p.bitmap, data = decoded(st, 'bm', bm);
       if (!data) return;
-      const k = bm.h / h, tw = bm.w / k; // عرض النص بوحدات البكسل
-      const span = tw + w;
-      const off = p.speed === 0 ? (w - tw) / 2 : ((((-t * p.speed) % span) + span) % span) - tw;
+      const [y0, y1] = areaRows(p.area, h);
+      const img = splitPlanes(bm, data);
+      const k = bm.h / (y1 - y0), tw = bm.w / k;
+      const chars = (bm.lines || []).reduce((n, l) => n + l.cuts.length - 1, 0) || String(p.text || '').length;
+      const anim = p.anim || 'scroll';
+      const pos = textMotion(anim, t, p.speed ?? -15, p.hold ?? 3, tw, w, y1 - y0, chars);
+      // النص الأعرض من الشاشة في الحركات الثابتة بيصغر علشان يبان كله
+      if (anim !== 'scroll' && anim !== 'wave') { const fit = Math.min(1, (w - 2) / tw); pos.scale *= fit; if (anim !== 'enterstop') pos.x = (w - tw) / 2; }
       const c = hex(p.color);
-      for (let y = 0; y < h; y++) {
-        const sy = Math.min(bm.h - 1, Math.floor(y * k));
-        for (let x = 0; x < w; x++) {
-          const tx = x - off;
-          if (tx < 0 || tx >= tw) continue;
-          const a = data[sy * bm.w + Math.min(bm.w - 1, Math.floor(tx * k))] / 255;
-          if (!a) continue;
-          const cc = p.rainbow ? palColor(p.pal, x / w + t * 0.2) : c;
-          set(out, y * w + x, cc[0] * a, cc[1] * a, cc[2] * a);
+      const colorAt = p.rainbow ? (x) => palColor(p.pal, x / w + t * 0.2) : () => c;
+      blitText(out, w, y0, y1, img, k, pos, colorAt, hex(p.edgeColor || '#ff0000'), revealFn(bm, pos.reveal));
+    },
+  },
+
+  clock: {
+    name: 'ساعة وتاريخ ومواقيت صلاة',
+    params: [
+      { k: 'mode', type: 'select', options: CLOCK_MODES, d: 'time', label: 'يعرض' },
+      { k: 'h12', type: 'bool', d: true, label: 'نظام 12 ساعة', when: (p) => !['date', 'hijri', 'countdown'].includes(p.mode) },
+      { k: 'digits', type: 'select', options: [['ar', 'أرقام عربية ١٢٣'], ['en', 'أرقام 123']], d: 'ar', label: 'الأرقام' },
+      { k: 'lang', type: 'select', options: [['ar', 'عربي'], ['en', 'English']], d: 'ar', label: 'اللغة' },
+      { k: 'font', type: 'select', options: FONTS, d: 'cairo', label: 'الخط' },
+      { k: 'color', type: 'color', d: '#00e0ff', label: 'اللون' },
+      { k: 'size', type: 'range', min: 0.4, max: 1.2, step: 0.01, d: 0.82, label: 'حجم الحروف' },
+      { k: 'area', type: 'select', options: AREAS, d: 'full', label: 'المكان' },
+      { k: 'edge', type: 'select', options: EDGES, d: 'none', label: 'إطار / ظل' },
+      { k: 'edgeColor', type: 'color', d: '#ff0000', label: 'لون الإطار', when: (p) => p.edge && p.edge !== 'none' },
+      { k: 'speed', type: 'range', min: -60, max: 60, step: 1, d: -15, label: 'سرعة الشريط' },
+      { k: 'rainbow', type: 'bool', d: false, label: 'ألوان متغيرة' },
+      PAL_PARAM,
+      { k: 'lat', type: 'number', d: 30.0444, step: 0.0001, label: 'خط العرض', when: (p) => ['next', 'countdown', 'prayers'].includes(p.mode) },
+      { k: 'lon', type: 'number', d: 31.2357, step: 0.0001, label: 'خط الطول', when: (p) => ['next', 'countdown', 'prayers'].includes(p.mode) },
+      { k: 'method', type: 'select', options: PRAYER_METHODS, d: 'egypt', label: 'طريقة الحساب', when: (p) => ['next', 'countdown', 'prayers'].includes(p.mode) },
+      { k: 'asr', type: 'select', options: [['shafi', 'العصر: الجمهور'], ['hanafi', 'العصر: الحنفي']], d: 'shafi', label: 'حساب العصر', when: (p) => ['next', 'countdown', 'prayers'].includes(p.mode) },
+      { k: 'hadj', type: 'range', min: -2, max: 2, step: 1, d: 0, label: 'تعديل الهجري (أيام)', when: (p) => p.mode === 'hijri' },
+      { k: 'cycle', type: 'range', min: 2, max: 15, step: 1, d: 4, label: 'تبديل المواقيت كل (ث)', when: (p) => p.mode === 'prayers' },
+      { k: 'atlas', type: 'hidden', d: null },
+    ],
+    render(out, { w, h, t, p, st }) {
+      out.fill(0);
+      const at = p.atlas, data = decoded(st, 'at', at);
+      if (!data || !at.boxes) return;
+      const [y0, y1] = areaRows(p.area, h);
+      const src = splitPlanes(at, data);
+      // نركّب الكلام مرة كل ثانية بس
+      const now = new Date(), sec = Math.floor(now.getTime() / 1000);
+      if (st.clkSec !== sec || st.clkSrc !== st.atSrc || st.clkMode !== p.mode) {
+        st.clkSec = sec; st.clkSrc = st.atSrc; st.clkMode = p.mode;
+        const glyphs = clockGlyphs(clockRuns(p, now), at, p.digits);
+        const gap = at.space || Math.ceil(at.h / 4);
+        const W = Math.max(1, glyphs.reduce((s, g) => s + (g ? g[1] + (at.kern || 0) : gap - (at.kern || 0)), 0));
+        if (!st.clk || st.clk.w !== W || st.clk.h !== at.h) st.clk = { w: W, h: at.h, fill: new Uint8Array(W * at.h), edge: src.edge ? new Uint8Array(W * at.h) : null };
+        const img = st.clk;
+        img.fill.fill(0); if (img.edge) img.edge.fill(0);
+        let x = 0;
+        for (const g of glyphs) {
+          if (!g) { x += gap - (at.kern || 0); continue; }
+          for (let y = 0; y < at.h; y++) {
+            const so = y * at.w + g[0], d = y * W + x;
+            img.fill.set(src.fill.subarray(so, so + g[1]), d);
+            if (img.edge && src.edge) img.edge.set(src.edge.subarray(so, so + g[1]), d);
+          }
+          x += g[1] + (at.kern || 0);
         }
       }
+      const img = st.clk, k = at.h / (y1 - y0), tw = img.w / k;
+      const anim = tw > w + 1 && p.speed !== 0 ? 'scroll' : 'static';
+      const pos = textMotion(anim, t, p.speed ?? -15, 0, tw, w, y1 - y0, 1);
+      const c = hex(p.color);
+      const colorAt = p.rainbow ? (x) => palColor(p.pal, x / w + t * 0.2) : () => c;
+      blitText(out, w, y0, y1, img, k, pos, colorAt, hex(p.edgeColor || '#ff0000'), null);
     },
   },
 

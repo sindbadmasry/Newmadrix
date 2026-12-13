@@ -1,12 +1,13 @@
 // واجهة التحكم
 import { EFFECTS, BLENDS, BEAT_MODES, TRANSITIONS, SCRIPT_SAMPLE_EN } from './shared/effects.js';
-import { applyAction, VALUE_ACTIONS, PLACES, uid, createShow } from './shared/state.js';
+import { applyAction, VALUE_ACTIONS, PLACES, uid, createShow, newLayer } from './shared/state.js';
 import { createVideoSource } from './video.js';
 import { createMidi, midiTargets, describe as describeMidi } from './midi.js';
 import { createPatchUI } from './patch-ui.js';
 import { createAudio } from './audio.js';
 import { createTimeline } from './timeline.js';
 import { tr, setLang, getLang, initialLang } from './i18n.js';
+import { fontCss, areaRows, textKey, clockKey, clockWords, DIGITS, CLOCK_SYMBOLS } from './shared/textfx.js';
 
 setLang(initialLang());
 
@@ -40,7 +41,8 @@ function connect() {
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
   ws.binaryType = 'arraybuffer';
   ws.onopen = () => { $('#conn').textContent = 'متصل'; $('#conn').classList.remove('off'); };
-  ws.onclose = () => {
+  ws.onclose = (ev) => {
+    if (ev.code === 4001) { try { localStorage.removeItem('am-token'); } catch {} }
     $('#conn').textContent = 'غير متصل'; $('#conn').classList.add('off');
     setTimeout(connect, 1500);
   };
@@ -48,8 +50,16 @@ function connect() {
     if (typeof ev.data !== 'string') return drawFrames(ev.data);
     const m = JSON.parse(ev.data);
     if (patchUI.onMessage(m)) return;
+    if (m.type === 'auth') return login.need();
+    if (m.type === 'authFail') return login.fail(m);
+    if (m.type === 'token') { try { localStorage.setItem('am-token', m.token); } catch {} return; }
+    if (m.type === 'authInfo') { ui.auth = { enabled: m.enabled }; if (ui.tab === 'settings') renderAll(); return; }
     if (m.type === 'state') {
-      show = m.show; ui.local = m.local !== false; renderAll();
+      login.hide();
+      show = m.show; ui.local = m.local !== false;
+      if (m.auth) ui.auth = m.auth;
+      if (m.lan) ui.lan = m.lan;
+      renderAll();
       if (show.midi.length) midi.enable();
     }
     else if (m.type === 'error') toast(m.message);
@@ -57,6 +67,41 @@ function connect() {
     else if (m.type === 'live') updateLive(m);
   };
 }
+
+// ---------- الدخول بكلمة السر (للأجهزة التانية على الشبكة) ----------
+const login = (() => {
+  let box = null, triedToken = false;
+  const token = () => { try { return localStorage.getItem('am-token') || ''; } catch { return ''; } };
+  function show(msg) {
+    if (!box) {
+      const pw = h('input', { type: 'password', placeholder: 'كلمة السر', autocomplete: 'current-password' });
+      const go = () => pw.value && send({ type: 'login', password: pw.value });
+      pw.onkeydown = (e) => { if (e.key === 'Enter') go(); };
+      box = h('div', { class: 'login-overlay' },
+        h('div', { class: 'login-box' },
+          h('h2', {}, '🔒 ArabMatrix'),
+          h('p', {}, 'البرنامج محمي بكلمة سر. اكتبها علشان تتحكم من الجهاز ده.'),
+          pw, h('button', { class: 'primary', onclick: go }, 'دخول'),
+          h('p', { class: 'login-msg script-error' })));
+      document.body.append(box);
+      setTimeout(() => pw.focus(), 50);
+    }
+    box.querySelector('.login-msg').textContent = msg || '';
+  }
+  return {
+    need() {
+      // أول مرة نجرب التذكرة المحفوظة من دخول سابق
+      if (!triedToken && token()) { triedToken = true; return send({ type: 'login', token: token() }); }
+      show('');
+    },
+    fail(m) {
+      if (m.byToken) { try { localStorage.removeItem('am-token'); } catch {} return show(''); }
+      show(m.wait ? tr(`محاولات كتير غلط. استنى ${m.wait} ثانية وجرب تاني.`) : tr('كلمة السر غلط.'));
+      const pw = box.querySelector('input'); pw.value = ''; pw.focus();
+    },
+    hide() { if (box) { box.remove(); box = null; } triedToken = false; },
+  };
+})();
 
 function toast(text) {
   const t = $('#toast');
@@ -198,6 +243,7 @@ function renderLayers() {
     h('strong', {}, 'تعديل:'),
     ['A', 'B'].map((d) => h('button', { class: d === deck ? 'primary' : '', onclick: () => { ui.deck = d; renderAll(); } }, `Deck ${d}`)),
     h('span', { style: 'flex:1' }),
+    templateSelect(deck),
     addSel,
     h('button', { onclick: () => {
       const id = uid();
@@ -229,7 +275,7 @@ function renderLayers() {
         h('button', { class: 'small', title: 'لأسفل', onclick: () => act({ type: 'moveLayer', deck, id: l.id, dir: -1 }) }, '▼'),
         h('button', { class: 'small del', title: 'حذف', onclick: () => act({ type: 'removeLayer', deck, id: l.id }) }, '✕'),
       ),
-      h('div', { class: 'params' }, fx ? fx.params.map((d) => paramControl(deck, l, d)) : null),
+      h('div', { class: 'params' }, fx ? fx.params.filter((d) => !d.when || d.when(l.params)).map((d) => paramControl(deck, l, d)) : null),
       presetRow(deck, l),
     ));
   });
@@ -239,6 +285,48 @@ function renderLayers() {
       '"قناع": الطبقة نفسها مش بتظهر، لكن مكان النور فيها بيحدد فين الطبقات اللي تحتها تظهر (مثلاً نص فوق قوس قزح = نص ملوّن). "قناع معكوس" العكس.'),
     list,
   );
+}
+
+// ---------- قوالب جاهزة للنصوص واللافتات ----------
+// كل قالب بيرجّع طبقات الـ Deck (من تحت لفوق)؛ text = النص اللي المستخدم كتبه
+const layer = (effect, params = {}, over = {}) => ({ ...newLayer(effect), ...over, params: { ...newLayer(effect).params, ...params } });
+const TEMPLATES = [
+  { id: 'ticker', name: 'شريط إعلانات', ask: 'نص الإعلان:', def: 'عروض اليوم: خصم 20% على كل المنتجات',
+    make: (t) => [layer('text', { text: t, anim: 'scroll', color: '#ffd000', speed: -20 })] },
+  { id: 'greet', name: 'تهنئة بنجوم', ask: 'نص التهنئة:', def: 'ألف مبروك',
+    make: (t) => [layer('twinkle', { density: 0.25, random: true, pal: 'party' }, { opacity: 0.6 }),
+      layer('text', { text: t, anim: 'enterstop', color: '#ffc000', edge: 'shadow', edgeColor: '#a03000', hold: 5 }, { blend: 'max' })] },
+  { id: 'rainbowName', name: 'اسم بألوان قوس قزح', ask: 'الاسم:', def: 'أهلاً وسهلاً',
+    make: (t) => [layer('rainbow', { speed: 0.4 }), layer('text', { text: t, anim: 'static' }, { blend: 'mask' })] },
+  { id: 'shop', name: 'لافتة محل (سطرين)', ask: 'السطر الأول (اسم المحل):', ask2: 'السطر التاني:', def: 'اسم المحل', def2: 'أهلاً بكم',
+    make: (t) => [layer('gradient', { c1: '#001a40', c2: '#2a0040', speed: 0.05 }),
+      layer('text', { text: t, anim: 'static', color: '#ffffff', edge: 'outline', edgeColor: '#ff2000' })] },
+  { id: 'typing', name: 'كتابة حرف حرف', ask: 'النص:', def: 'مرحباً بكم',
+    make: (t) => [layer('text', { text: t, anim: 'typewriter', color: '#40ff60', hold: 4 })] },
+  { id: 'clockDate', name: 'ساعة + تاريخ ميلادي', make: () => [
+    layer('clock', { mode: 'time', area: 'top', color: '#ffffff' }), layer('clock', { mode: 'date', area: 'bottom', color: '#ffb000' }, { blend: 'add' })] },
+  { id: 'clockHijri', name: 'ساعة + تاريخ هجري', make: () => [
+    layer('clock', { mode: 'time', area: 'top', color: '#ffffff' }), layer('clock', { mode: 'hijri', area: 'bottom', color: '#40e0a0' }, { blend: 'add' })] },
+  { id: 'mosque', name: 'لافتة مسجد (الساعة + الصلاة الجاية)', make: () => [
+    layer('clock', { mode: 'time', area: 'top', color: '#ffffff', h12: true }), layer('clock', { mode: 'next', area: 'bottom', color: '#30ff80' }, { blend: 'add' })] },
+];
+
+function templateSelect(deck) {
+  return h('select', { title: 'بيستبدل طبقات الـ Deck بقالب جاهز', onchange: (e) => {
+    const tp = TEMPLATES.find((x) => x.id === e.target.value);
+    e.target.value = '';
+    if (!tp) return;
+    if (show.decks[deck].layers.length && !confirm(`القالب هيستبدل كل طبقات Deck ${deck}. تكمل؟`)) return;
+    let text = '';
+    if (tp.ask) {
+      text = prompt(tp.ask, tr(tp.def));
+      if (text == null) return;
+      if (tp.ask2) { const l2 = prompt(tp.ask2, tr(tp.def2)); if (l2 == null) return; if (l2.trim()) text += '\n' + l2; }
+    }
+    const layers = tp.make(text).map((l) => (l.effect === 'clock' && getLang() === 'en' ? { ...l, params: { ...l.params, lang: 'en', digits: 'en' } } : l));
+    act({ type: 'setDeckLayers', deck, layers }, true);
+    toast(`تم تطبيق قالب "${tr(tp.name)}"`);
+  } }, h('option', { value: '' }, '📝 قوالب جاهزة…'), opts(TEMPLATES.map((x) => [x.id, x.name]), ''));
 }
 
 // في الواجهة الإنجليزي، مثال السكريبت يبقى بتعليقات إنجليزي
@@ -275,7 +363,11 @@ function presetRow(deck, l) {
 
 function paramControl(deck, l, d) {
   const v = l.params[d.k];
-  const set = (value) => act({ type: 'setParam', deck, id: l.id, key: d.k, value });
+  const set = (value) => {
+    // لو فيه إعدادات بتظهر وتختفي حسب الاختيار ده، نعيد رسم اللوحة
+    act({ type: 'setParam', deck, id: l.id, key: d.k, value }, d.type === 'select' && EFFECTS[l.effect]?.params.some((x) => x.when) ? true : undefined);
+    if (RASTER[l.effect] && d.type !== 'text') { clearTimeout(rasterTimer); rasterTimer = setTimeout(ensureBitmaps, 150); }
+  };
   switch (d.type) {
     case 'range': {
       const out = h('output', {}, fmt(v));
@@ -286,6 +378,8 @@ function paramControl(deck, l, d) {
       return h('label', { class: 'param' }, h('span', {}, d.label), h('input', { type: 'color', value: v, oninput: (e) => set(e.target.value) }));
     case 'select':
       return h('label', { class: 'param' }, h('span', {}, d.label), h('select', { onchange: (e) => set(e.target.value) }, opts(d.options, v)));
+    case 'number':
+      return h('label', { class: 'param' }, h('span', {}, d.label), h('input', { type: 'number', step: d.step || 'any', value: v ?? d.d, onchange: (e) => set(+e.target.value) }));
     case 'bool':
       return h('label', { class: 'param' }, h('span', {}, d.label), h('input', { type: 'checkbox', checked: !!v, onchange: (e) => set(e.target.checked) }));
     case 'text': {
@@ -294,7 +388,7 @@ function paramControl(deck, l, d) {
         h('textarea', { rows: 1, value: v, oninput: (e) => {
           set(e.target.value);
           clearTimeout(timer);
-          timer = setTimeout(() => act({ type: 'setParam', deck, id: l.id, key: 'bitmap', value: rasterizeText(e.target.value) }), 120);
+          timer = setTimeout(ensureBitmaps, 150);
         } }));
     }
     case 'image':
@@ -330,25 +424,116 @@ function paramControl(deck, l, d) {
 const fmt = (n) => (Math.abs(n) >= 10 ? Math.round(n) : Math.round(n * 100) / 100);
 
 // تحويل النص إلى صورة بكسلات — يدعم العربية لأن المتصفح يتولى تشكيل الحروف
-// النص يُرسم بنفس ارتفاع المصفوفة ليكون حادًا
-const textHeight = () => Math.max(8, Math.min(128, show.matrix.h));
-function rasterizeText(text) {
-  const H = textHeight(), font = `bold ${Math.round(H * 0.82)}px "Segoe UI", Tahoma, "Noto Sans Arabic", sans-serif`;
+// الصورة بارتفاع المكان اللي النص هيظهر فيه علشان تبقى حادة
+// فيها قناتين: الحروف نفسها، والإطار/الظل
+const RTL = /[\u0590-\u08ff\ufb50-\ufdff\ufe70-\ufeff]/;
+function areaHeight(p) { const [y0, y1] = areaRows(p.area, show.matrix.h); return Math.max(6, Math.min(160, y1 - y0)); }
+const edgeRadius = (H) => Math.max(1, Math.round(H / 18));
+
+// يحسب قناة الإطار/الظل من قناة الحروف
+function edgePlane(fill, W, H, edge) {
+  const out = new Uint8Array(W * H);
+  if (edge === 'none') return null;
+  const r = edgeRadius(H);
+  if (edge === 'shadow') {
+    for (let y = r; y < H; y++) for (let x = r; x < W; x++) out[y * W + x] = fill[(y - r) * W + x - r];
+    return out;
+  }
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let m = 0;
+    for (let dy = -r; dy <= r && m < 255; dy++) {
+      const yy = y + dy; if (yy < 0 || yy >= H) continue;
+      for (let dx = -r; dx <= r; dx++) {
+        const xx = x + dx; if (xx < 0 || xx >= W || dx * dx + dy * dy > r * r + r) continue;
+        const v = fill[yy * W + xx]; if (v > m) m = v;
+      }
+    }
+    out[y * W + x] = m;
+  }
+  return out;
+}
+
+function canvasPlanes(c, W, H, edge) {
+  const px = c.getContext('2d').getImageData(0, 0, W, H).data;
+  const fill = new Uint8Array(W * H);
+  for (let i = 0; i < fill.length; i++) fill[i] = px[i * 4 + 3];
+  const e = edgePlane(fill, W, H, edge || 'none');
+  if (!e) return fill;
+  const both = new Uint8Array(W * H * 2); both.set(fill); both.set(e, W * H);
+  return both;
+}
+
+function rasterizeText(p) {
+  const H = areaHeight(p), edge = p.edge || 'none', pad = edge === 'none' ? 2 : edgeRadius(H) + 2;
+  const lines = String(p.text ?? '').split('\n').slice(0, 4);
+  while (lines.length > 1 && !lines[lines.length - 1].trim()) lines.pop();
+  const lh = H / lines.length, font = fontCss(p.font || 'cairo', Math.max(4, Math.round(lh * (p.size ?? 0.82))));
   const c = document.createElement('canvas');
   let ctx = c.getContext('2d');
   ctx.font = font;
-  const W = Math.max(1, Math.ceil(ctx.measureText(text || ' ').width) + 4);
+  const widths = lines.map((l) => ctx.measureText(l || ' ').width);
+  const W = Math.max(1, Math.ceil(Math.max(...widths)) + pad * 2);
   c.width = W; c.height = H;
   ctx = c.getContext('2d');
   ctx.font = font; ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle';
-  const rtl = /[֐-ࣿ]/.test(text);
-  ctx.direction = rtl ? 'rtl' : 'ltr';
-  ctx.textAlign = rtl ? 'right' : 'left';
-  ctx.fillText(text || '', rtl ? W - 2 : 2, H / 2 + 1);
-  const px = ctx.getImageData(0, 0, W, H).data;
-  const a = new Uint8Array(W * H);
-  for (let i = 0; i < a.length; i++) a[i] = px[i * 4 + 3];
-  return { w: W, h: H, data: toB64(a), src: text };
+  const info = lines.map((line, i) => {
+    const rtl = RTL.test(line), lw = widths[i], x0 = (W - lw) / 2, x1 = x0 + lw;
+    ctx.direction = rtl ? 'rtl' : 'ltr';
+    ctx.textAlign = rtl ? 'right' : 'left';
+    ctx.fillText(line, rtl ? x1 : x0, lh * (i + 0.5) + 1);
+    // عرض أول n حروف (لحركة "حرف حرف")
+    const chars = Array.from(line), cuts = [0];
+    for (let n = 1; n <= chars.length; n++) cuts.push(Math.ceil(ctx.measureText(chars.slice(0, n).join('')).width));
+    return { rtl, x0: Math.floor(x0), x1: Math.ceil(x1), y0: Math.floor(lh * i), y1: Math.ceil(lh * (i + 1)), cuts };
+  });
+  return { v: 2, w: W, h: H, data: toB64(canvasPlanes(c, W, H, edge)), key: textKey(p, show.matrix.h), lines: info, rtl: info.some((l) => l.rtl) };
+}
+
+// أطلس الساعة: كل الأرقام والكلمات اللي ممكن تظهر، مرسومة جنب بعض
+function rasterizeAtlas(p) {
+  const H = areaHeight(p), edge = p.edge || 'none', pad = edge === 'none' ? 1 : edgeRadius(H) + 1;
+  const lang = p.lang === 'en' ? 'en' : 'ar';
+  const tokens = [...new Set([...(DIGITS[p.digits] || DIGITS.en), ...CLOCK_SYMBOLS, ...clockWords(p.mode, lang)])];
+  const font = fontCss(p.font || 'cairo', Math.max(4, Math.round(H * (p.size ?? 0.82))));
+  const c = document.createElement('canvas');
+  let ctx = c.getContext('2d');
+  ctx.font = font;
+  const ws = tokens.map((t) => Math.ceil(ctx.measureText(t).width) + pad * 2);
+  const space = Math.max(2, Math.round(ctx.measureText(' ').width));
+  const W = Math.max(1, ws.reduce((a, b) => a + b, 0));
+  c.width = W; c.height = H;
+  ctx = c.getContext('2d');
+  ctx.font = font; ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle';
+  let x = 0;
+  const slots = tokens.map((t, i) => {
+    const rtl = RTL.test(t);
+    ctx.direction = rtl ? 'rtl' : 'ltr'; ctx.textAlign = 'center';
+    ctx.fillText(t, x + ws[i] / 2, H / 2 + 1);
+    const s = [x, ws[i]]; x += ws[i];
+    return s;
+  });
+  // نقص كل رمز على حدود الحبر الفعلي (الخط بيسيب فراغ كبير حوالين الأرقام)
+  // والأرقام كلها بنفس العرض علشان الساعة متتهزش لما الرقم يتغير
+  const planes = canvasPlanes(c, W, H, edge), n = W * H, ink = (xx) => {
+    for (let y = 0; y < H; y++) if (planes[y * W + xx] || (planes.length > n && planes[n + y * W + xx])) return true;
+    return false;
+  };
+  const bounds = slots.map(([sx, sw]) => {
+    let a = sx, b = sx + sw - 1;
+    while (a < b && !ink(a)) a++;
+    while (b > a && !ink(b)) b--;
+    return [a, b - a + 1];
+  });
+  const digits = DIGITS[p.digits] || DIGITS.en;
+  const dw = Math.max(...tokens.map((t, i) => (digits.includes(t) ? bounds[i][1] : 0)));
+  const boxes = {};
+  tokens.forEach((t, i) => {
+    let [a, wd] = bounds[i];
+    if (digits.includes(t) && wd < dw) { a = Math.max(slots[i][0], Math.round(a - (dw - wd) / 2)); wd = Math.min(dw, slots[i][0] + slots[i][1] - a); }
+    boxes[t] = [a, wd];
+  });
+  const kern = Math.max(1, Math.round(H / 14));
+  return { v: 2, w: W, h: H, data: toB64(planes), key: clockKey(p, show.matrix.h), boxes, space: space + kern, kern, rtl: lang === 'ar' };
 }
 
 async function imageToRgb(file) {
@@ -369,12 +554,30 @@ function toB64(bytes) {
   return btoa(s);
 }
 
-// أي طبقة نص بدون صورة مولّدة (أو نصها تغيّر) نولّد لها الصورة
+// أي طبقة نص أو ساعة صورتها قديمة (النص أو الخط أو الحجم اتغير) نرسمها تاني
+// بنستنى الخط يتحمّل الأول علشان الرسم ميطلعش بخط الجهاز
+const RASTER = {
+  text: { param: 'bitmap', key: textKey, make: rasterizeText, sample: (p) => p.text || 'a' },
+  clock: { param: 'atlas', key: clockKey, make: rasterizeAtlas, sample: () => 'ابت 123' },
+};
+const rasterBusy = new Set();
+let rasterTimer;
 function ensureBitmaps() {
   for (const deck of ['A', 'B']) for (const l of show.decks[deck].layers) {
-    if (l.effect === 'text' && (!l.params.bitmap || l.params.bitmap.src !== l.params.text || l.params.bitmap.h !== textHeight())) {
-      act({ type: 'setParam', deck, id: l.id, key: 'bitmap', value: rasterizeText(l.params.text) }, false);
-    }
+    const R = RASTER[l.effect];
+    if (!R) continue;
+    const key = R.key(l.params, show.matrix.h), cur = l.params[R.param];
+    if (cur && cur.key === key) continue;
+    const job = `${l.id}|${key}`;
+    if (rasterBusy.has(job)) continue;
+    rasterBusy.add(job);
+    const font = fontCss(l.params.font || 'cairo', 24);
+    document.fonts.load(font, R.sample(l.params)).catch(() => {}).then(() => {
+      rasterBusy.delete(job);
+      const now = show.decks[deck].layers.find((x) => x.id === l.id);
+      if (!now || now.effect !== l.effect || R.key(now.params, show.matrix.h) !== key) return; // اتغيرت تاني في الأثناء
+      act({ type: 'setParam', deck, id: l.id, key: R.param, value: R.make(now.params) }, false);
+    });
   }
 }
 
@@ -451,12 +654,13 @@ function renderSettings() {
     ),
     h('fieldset', {}, h('legend', {}, 'ملف العرض'),
       h('div', { class: 'row' },
-        h('a', { href: '/api/show', download: 'show.json' }, h('button', {}, 'تصدير العرض')),
+        h('a', { href: '/api/show' + (localStorage.getItem('am-token') && !ui.local ? `?token=${localStorage.getItem('am-token')}` : ''), download: 'show.json' }, h('button', {}, 'تصدير العرض')),
         h('button', { onclick: () => $('#fileImport').click() }, 'استيراد عرض'),
         h('button', { class: 'del', onclick: () => confirm('عرض جديد فارغ؟ سيُحذف العرض الحالي.') && act({ type: 'replaceShow', show: createShow() }) }, 'عرض جديد'),
       ),
       h('p', { class: 'hint' }, 'العرض يُحفظ تلقائيًا على الجهاز اللي شغال عليه المحرّك.'),
     ),
+    renderSecurity(),
     renderMidiSettings(),
     h('fieldset', {}, h('legend', {}, 'التحكم من كونسول إضاءة (Art-Net In)'),
       h('label', { class: 'param' }, h('span', {}, 'تفعيل'), h('input', { type: 'checkbox', checked: show.input.enabled, onchange: (e) => act({ type: 'setInput', key: 'enabled', value: e.target.checked }, true) })),
@@ -465,6 +669,27 @@ function renderSettings() {
       h('div', { class: 'param' }, h('span', {}, 'الحالة'), h('span', { id: 'inputStatus', class: 'muted' }, '—')),
       h('p', { class: 'hint' }, `القنوات بالترتيب من "أول قناة": ${INPUT_CHANNELS.map((c, i) => `${i + 1}) ${c}`).join(' · ')}`),
     ),
+  );
+}
+
+// كلمة السر بتتغير بس من الجهاز اللي شغال عليه البرنامج
+function renderSecurity() {
+  const on = !!(ui.auth && ui.auth.enabled);
+  if (!ui.local) return h('fieldset', {}, h('legend', {}, '🔒 التحكم من الأجهزة التانية'), h('p', { class: 'hint' }, 'إعدادات كلمة السر متاحة بس من الجهاز اللي شغال عليه البرنامج.'));
+  const p1 = h('input', { type: 'password', placeholder: 'كلمة السر الجديدة', autocomplete: 'new-password' });
+  const p2 = h('input', { type: 'password', placeholder: 'اكتبها تاني', autocomplete: 'new-password' });
+  return h('fieldset', {}, h('legend', {}, '🔒 التحكم من الأجهزة التانية'),
+    h('div', { class: 'param' }, h('span', {}, 'الحالة'), h('strong', { class: on ? 'ok' : 'script-error' }, on ? 'محمي بكلمة سر' : 'مفتوح: أي حد على نفس الشبكة يقدر يتحكم')),
+    h('div', { class: 'param' }, h('span', {}, on ? 'تغيير كلمة السر' : 'كلمة سر'), p1, p2,
+      h('button', { class: 'primary', onclick: () => {
+        if (p1.value.length < 4) return toast('كلمة السر لازم تكون 4 حروف أو أكتر');
+        if (p1.value !== p2.value) return toast('الكلمتين مش زي بعض');
+        send({ type: 'cmd', cmd: 'setPassword', password: p1.value });
+        toast('تم حفظ كلمة السر. الأجهزة التانية هتحتاج تدخلها.');
+      } }, 'حفظ')),
+    on && h('button', { class: 'del', onclick: () => confirm('إلغاء كلمة السر؟ أي حد على الشبكة هيقدر يتحكم.') && send({ type: 'cmd', cmd: 'setPassword', password: '' }) }, 'إلغاء كلمة السر'),
+    ui.lan && ui.lan.length ? h('p', { class: 'hint' }, 'افتح البرنامج من موبايل أو جهاز تاني على نفس الشبكة: ', h('span', { dir: 'ltr', 'data-no-tr': '' }, ui.lan.join('  ·  '))) : null,
+    h('p', { class: 'hint' }, 'الجهاز ده نفسه مش بيحتاج كلمة سر. كلمة السر بتتخزن مشفّرة، وتغييرها بيخرّج كل الأجهزة التانية.'),
   );
 }
 

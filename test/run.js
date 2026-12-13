@@ -25,6 +25,9 @@ import { artPollPacket, parsePollReply, discover } from '../engine/discovery.js'
 import { BeatClock, estimateBpm } from '../engine/beat.js';
 import { beatEnvelope } from '../public/shared/effects.js';
 import { createMtcParser } from '../public/midi.js';
+import { prayerTimes, hijriDate, clockRuns, clockGlyphs, textMotion, areaRows } from '../public/shared/textfx.js';
+import { Auth } from '../engine/auth.js';
+import fs from 'node:fs';
 
 let passed = 0;
 function usbPortRecording(out, path) { return out.ports.get(path).port.port.recording; }
@@ -777,6 +780,172 @@ await test('Open DMX patch: one universe per port, labelled for the monitor', ()
   fillDmx(p, new Float32Array(30).fill(1));
   assert.equal(p.universes[0].data[9], 0);
   assert.equal(p.universes[0].data[10], 255);
+});
+
+// ---------- أدوات النصوص واللافتات ----------
+await test('prayer times (Cairo, Egyptian method) and Hijri date', () => {
+  const d = new Date(Date.UTC(2026, 11, 13, 10)); // 13 ديسمبر 2026
+  // نحسب بتوقيت القاهرة (UTC+2) مهما كان توقيت جهاز الاختبار
+  const local = new Date(2026, 11, 13, 12); const shift = -local.getTimezoneOffset() / 60 - 2;
+  const pt = prayerTimes(local, 30.0444, 31.2357, 'egypt');
+  const hm = (h) => Math.round((((h - shift) % 24) + 24) % 24 * 60);
+  const near = (got, h, m) => assert.ok(Math.abs(hm(got) - (h * 60 + m)) <= 3, `${got} vs ${h}:${m}`);
+  near(pt.fajr, 5, 9); near(pt.sunrise, 6, 41); near(pt.dhuhr, 11, 50); near(pt.asr, 14, 38); near(pt.maghrib, 16, 58); near(pt.isha, 18, 19);
+  assert.ok(d);
+  assert.deepEqual(hijriDate(new Date(2026, 1, 18, 12)), { day: 1, month: 9, year: 1447 }); // 1 رمضان 1447
+  assert.equal(hijriDate(new Date(2026, 1, 18, 12), 1).day, 2);
+});
+
+await test('clock words: 12h time, dates, next prayer, countdown', () => {
+  const now = new Date(2026, 11, 13, 15, 7, 9);
+  const P = { lang: 'ar', lat: 30.0444, lon: 31.2357, method: 'egypt' };
+  assert.deepEqual(clockRuns({ ...P, mode: 'time' }, now), [{ num: '3:07' }, { word: 'م' }]);
+  assert.deepEqual(clockRuns({ ...P, mode: 'time', h12: false }, now), [{ num: '15:07' }]);
+  assert.deepEqual(clockRuns({ ...P, mode: 'timesec', lang: 'en' }, now), [{ num: '3:07:09' }, { word: 'PM' }]);
+  assert.deepEqual(clockRuns({ ...P, mode: 'date' }, now).map((r) => r.word || r.num), ['الأحد', '13', 'ديسمبر', '2026']);
+  const next = clockRuns({ ...P, mode: 'next' }, now);
+  const pt = prayerTimes(now, P.lat, P.lon, 'egypt'), names = { fajr: 'الفجر', dhuhr: 'الظهر', asr: 'العصر', maghrib: 'المغرب', isha: 'العشاء' };
+  const k = Object.keys(names).find((n) => pt[n] > 15 + 7 / 60) || 'fajr';
+  assert.equal(next[0].word, names[k]);
+  const cd = clockRuns({ ...P, mode: 'countdown' }, now);
+  assert.equal(cd[1].word, 'بعد'); assert.match(cd[2].num, /^\d+:\d\d$/);
+  // الترتيب على الشاشة: العربي من اليمين، والأرقام نفسها من الشمال لليمين
+  const atlas = { rtl: true, boxes: { '٣': [0, 3], ':': [3, 1], '٠': [4, 3], '٧': [7, 3], 'م': [10, 4] } };
+  const g = clockGlyphs([{ num: '3:07' }, { word: 'م' }], atlas, 'ar');
+  assert.deepEqual(g, [[10, 4], null, [0, 3], [3, 1], [4, 3], [7, 3]]);
+});
+
+// صورة نص صناعية: عمودين مضيئين في كل حرف (بدل رسم المتصفح)
+function fakeTextBitmap(w, h, lines) {
+  const a = new Uint8Array(w * h * 2);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { a[y * w + x] = x % 2 ? 255 : 0; a[w * h + y * w + x] = 255; }
+  return { v: 2, w, h, data: Buffer.from(a).toString('base64'), key: 'x', lines, rtl: true };
+}
+const litRows = (out, w, h) => [...Array(h).keys()].filter((y) => { for (let x = 0; x < w; x++) if (out[(y * w + x) * 3] > 0) return true; return false; });
+
+await test('text effect: areas, centered static, outline, typewriter, old bitmaps', () => {
+  const w = 40, h = 16, fx = EFFECTS.text, out = new Float32Array(w * h * 3);
+  const bm = fakeTextBitmap(20, 8, [{ rtl: true, x0: 0, x1: 20, y0: 0, y1: 8, cuts: [0, 5, 10, 15, 20] }]);
+  const p = { ...defaultParams('text'), anim: 'static', area: 'bottom', bitmap: bm, color: '#ff0000', edge: 'outline', edgeColor: '#00ff00' };
+  fx.render(out, { w, h, t: 1, dt: 0.02, p, st: {} });
+  assert.deepEqual(litRows(out, w, h), [8, 9, 10, 11, 12, 13, 14, 15]); // النص اللي تحت بس
+  // ثابت في النص: من العمود 10 لـ 29
+  const row = 12, xs = [...Array(w).keys()].filter((x) => out[(row * w + x) * 3] + out[(row * w + x) * 3 + 1] > 0);
+  assert.equal(xs[0], 10); assert.equal(xs[xs.length - 1], 29);
+  assert.equal(out[(row * w + 10) * 3 + 1], 1); // عمود فاضي من الحرف = لون الإطار
+  assert.equal(out[(row * w + 11) * 3], 1);     // عمود الحرف = لون الحرف
+  // حرف حرف: في نص الوقت يبان جزء من اليمين بس (عربي)
+  const tp = { ...p, anim: 'typewriter', speed: -8, hold: 1, edge: 'none' }; // 4 حروف/ث
+  fx.render(out, { w, h, t: 0.6, dt: 0.02, p: tp, st: {} });
+  const lit = [...Array(w).keys()].filter((x) => out[(row * w + x) * 3] > 0);
+  assert.ok(lit.length > 0 && lit[0] >= 20 && lit[lit.length - 1] === 29, lit.join(','));
+  // صورة قديمة (قناة واحدة، من غير lines) لسه شغالة
+  const old = { w: 20, h: 8, data: Buffer.from(new Uint8Array(160).fill(255)).toString('base64'), src: 'x' };
+  fx.render(out, { w, h, t: 0, dt: 0.02, p: { text: 'x', color: '#ffffff', speed: 0, bitmap: old }, st: {} });
+  assert.ok(out.some((v) => v > 0));
+  // الشريط بيدخل من الشمال (عربي) ويمشي لليمين
+  const m1 = textMotion('scroll', 0.1, -15, 0, 20, 40, 16, 4), m2 = textMotion('scroll', 1, -15, 0, 20, 40, 16, 4);
+  assert.ok(m2.x > m1.x);
+  const e = textMotion('enterstop', 0, -15, 3, 20, 40, 16, 4);
+  assert.equal(e.x, -20);
+  assert.deepEqual(areaRows('top', 15), [0, 8]);
+});
+
+await test('clock effect composes glyphs from the atlas every second', () => {
+  const w = 40, h = 8, out = new Float32Array(w * h * 3);
+  // كل رمز = مربع مليان بعرض مختلف، علشان نقيس عرض الكلام
+  const toks = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', ':', '/', 'AM', 'PM'], widths = toks.map((t) => (t.length > 1 ? 6 : t === ':' ? 1 : 3));
+  const W = widths.reduce((a, b) => a + b, 0), boxes = {};
+  let x = 0; toks.forEach((t, i) => { boxes[t] = [x, widths[i]]; x += widths[i]; });
+  const atlas = { v: 2, w: W, h: 8, data: Buffer.from(new Uint8Array(W * 8).fill(255)).toString('base64'), boxes, space: 2, rtl: false, key: 'k' };
+  const p = { ...defaultParams('clock'), digits: 'en', lang: 'en', atlas, color: '#ffffff' };
+  const st = {};
+  EFFECTS.clock.render(out, { w, h, t: 0, dt: 0.02, p, st });
+  const lit = [...Array(w).keys()].filter((x) => out[(4 * w + x) * 3] > 0).length;
+  // "H:MM" + مسافة + AM/PM: 1 أو 2 رقم للساعة
+  const hh = ((new Date().getHours() % 12) || 12) >= 10 ? 2 : 1;
+  assert.equal(lit, hh * 3 + 1 + 6 + 6);
+  // من غير أطلس (لسه الواجهة مرسمتهوش): شاشة سودا من غير أخطاء
+  EFFECTS.clock.render(out, { w, h, t: 0, dt: 0.02, p: defaultParams('clock'), st: {} });
+  assert.ok(out.every((v) => v === 0));
+});
+
+await test('templates: setDeckLayers fills defaults and is guarded for scripts', () => {
+  let s = createShow();
+  s = applyAction(s, { type: 'setDeckLayers', deck: 'B', layers: [{ effect: 'rainbow' }, { effect: 'text', params: { text: 'أهلاً', anim: 'static' }, blend: 'mask' }, { effect: 'nope' }] });
+  const L = s.decks.B.layers;
+  assert.equal(L.length, 2);
+  assert.equal(L[1].blend, 'mask'); assert.equal(L[1].params.text, 'أهلاً'); assert.equal(L[1].params.font, 'cairo');
+  assert.ok(L[0].id && L[0].id !== L[1].id);
+  assert.ok(touchesScript(s, { type: 'setDeckLayers', deck: 'A', layers: [{ effect: 'script' }] }));
+  assert.ok(!touchesScript(s, { type: 'setDeckLayers', deck: 'A', layers: [{ effect: 'text' }] }));
+});
+
+// ---------- كلمة السر ----------
+await test('password: other devices must log in, tokens, lockout, export', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'am-auth-'));
+  const authFile = path.join(dir, 'auth.json');
+  new Auth(authFile).setPassword('سر1234');
+  assert.ok(!fs.readFileSync(authFile, 'utf8').includes('سر1234')); // متخزنة مشفّرة
+  const app = await start({ port: 0, host: '127.0.0.1', showFile: path.join(dir, 'show.json'), authFile, isLocal: () => false, log: () => {} });
+  const open = async () => {
+    const ws = new WebSocket(`ws://127.0.0.1:${app.port}`), msgs = [];
+    ws.on('message', (d, bin) => msgs.push(bin ? 'frame' : JSON.parse(d)));
+    await new Promise((r) => ws.once('open', r));
+    return { ws, msgs, send: (m) => ws.send(JSON.stringify(m)), wait: (ms = 150) => new Promise((r) => setTimeout(r, ms)) };
+  };
+  try {
+    const a = await open(); await a.wait();
+    assert.deepEqual(a.msgs, [{ type: 'auth', required: true }]); // لا عرض ولا معاينة قبل الدخول
+    a.send({ type: 'action', action: { type: 'setGlobal', key: 'master', value: 0.1 } }); // متجاهَل
+    a.send({ type: 'login', password: 'غلط' }); await a.wait();
+    assert.equal(a.msgs.at(-1).type, 'authFail');
+    a.send({ type: 'login', password: 'سر1234' }); await a.wait(300);
+    const tok = a.msgs.find((m) => m.type === 'token').token;
+    const st = a.msgs.find((m) => m.type === 'state');
+    assert.equal(st.show.master, 1); assert.equal(st.local, false); assert.equal(st.auth, undefined);
+    assert.ok(a.msgs.includes('frame'));
+    a.send({ type: 'cmd', cmd: 'setPassword', password: '' }); await a.wait(); // ممنوع من جهاز تاني
+    assert.ok(new Auth(authFile).enabled);
+    // التذكرة بتدخّل من غير كلمة السر
+    const b = await open(); b.send({ type: 'login', token: tok }); await b.wait();
+    assert.ok(b.msgs.some((m) => m.type === 'state'));
+    const get = (q) => fetch(`http://127.0.0.1:${app.port}/api/show${q}`).then((r) => r.status);
+    assert.equal(await get(''), 401); assert.equal(await get('?token=bad'), 401); assert.equal(await get(`?token=${tok}`), 200);
+    // 5 محاولات غلط = قفل مؤقت حتى لو كلمة السر صح بعدها
+    const c = await open(); await c.wait();
+    for (let i = 0; i < 5; i++) c.send({ type: 'login', password: 'x' + i });
+    await c.wait(400);
+    c.send({ type: 'login', password: 'سر1234' }); await c.wait(300);
+    assert.ok(c.msgs.at(-1).type === 'authFail' && c.msgs.at(-1).wait > 0);
+    for (const x of [a, b, c]) x.ws.close();
+  } finally { await app.close(); }
+});
+
+await test('password: set from this computer, other devices are logged out', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'am-auth-'));
+  let remote = false;
+  const app = await start({ port: 0, host: '127.0.0.1', showFile: path.join(dir, 'show.json'), isLocal: () => !remote, log: () => {} });
+  try {
+    const msgs = [], ws = new WebSocket(`ws://127.0.0.1:${app.port}`);
+    ws.on('message', (d, bin) => { if (!bin) msgs.push(JSON.parse(d)); });
+    await new Promise((r) => ws.once('open', r)); await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual(msgs[0].auth, { enabled: false }); assert.ok(Array.isArray(msgs[0].lan));
+    remote = true;
+    const other = new WebSocket(`ws://127.0.0.1:${app.port}`); const om = [];
+    other.on('message', (d, bin) => { if (!bin) om.push(JSON.parse(d)); });
+    await new Promise((r) => other.once('open', r)); await new Promise((r) => setTimeout(r, 100));
+    assert.equal(om[0].type, 'state'); // لسه مفيش كلمة سر
+    const closed = new Promise((r) => other.once('close', (code) => r(code)));
+    ws.send(JSON.stringify({ type: 'cmd', cmd: 'setPassword', password: 'abcd' }));
+    assert.equal(await closed, 4001);
+    await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual(msgs.find((m) => m.type === 'authInfo'), { type: 'authInfo', enabled: true });
+    assert.ok(fs.existsSync(path.join(dir, 'auth.json')));
+    ws.send(JSON.stringify({ type: 'cmd', cmd: 'setPassword', password: '' })); await new Promise((r) => setTimeout(r, 100));
+    assert.ok(!fs.existsSync(path.join(dir, 'auth.json')));
+    ws.close();
+  } finally { await app.close(); }
 });
 
 console.log(`\n${passed} اختبار ناجح`);

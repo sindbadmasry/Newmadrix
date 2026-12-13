@@ -23,6 +23,17 @@ import { touchesScript } from './engine/script.js';
 import { renderTest, TEST_MODES } from './engine/testpattern.js';
 import { discover } from './engine/discovery.js';
 import { BeatClock } from './engine/beat.js';
+import { Auth } from './engine/auth.js';
+import os from 'node:os';
+
+// عناوين الجهاز على الشبكة (علشان تفتح البرنامج من موبايل أو لابتوب تاني)
+function lanAddresses(port) {
+  const out = [];
+  for (const list of Object.values(os.networkInterfaces())) for (const a of list || []) {
+    if (a.family === 'IPv4' && !a.internal) out.push(`http://${a.address}:${port}`);
+  }
+  return out;
+}
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
@@ -33,7 +44,8 @@ const MIME = {
 const PATCH_ACTIONS = new Set(['setMatrix', 'addSegment', 'setSegment', 'removeSegment', 'autoPatch', 'replaceShow']);
 const isLoopback = (a) => a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
 
-export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT, 'data', 'show.json'), log = console.log } = {}) {
+export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT, 'data', 'show.json'), authFile, isLocal = isLoopback, log = console.log } = {}) {
+  const auth = new Auth(authFile || path.join(path.dirname(showFile), 'auth.json'));
   // ---------- تحميل / حفظ العرض ----------
   let show;
   try { show = normalizeShow(JSON.parse(fs.readFileSync(showFile, 'utf8'))); }
@@ -203,13 +215,15 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
         }
       }
     });
-    for (const c of wss.clients) if (c.readyState === 1 && c.bufferedAmount < 2e6) c.send(buf);
+    for (const c of wss.clients) if (c.authed && c.readyState === 1 && c.bufferedAmount < 2e6) c.send(buf);
   }
 
   // ---------- الخادم ----------
   const server = http.createServer((req, res) => {
     const url = decodeURIComponent(new URL(req.url, 'http://x').pathname);
     if (url === '/api/show') {
+      const token = new URL(req.url, 'http://x').searchParams.get('token');
+      if (auth.enabled && !isLocal(req.socket.remoteAddress) && !auth.hasToken(token)) { res.writeHead(401); return res.end('password required'); }
       res.writeHead(200, { 'content-type': 'application/json', 'content-disposition': 'attachment; filename="show.json"' });
       return res.end(JSON.stringify(show, null, 1));
     }
@@ -226,13 +240,34 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
 
   function broadcast(msg, except) {
     const s = JSON.stringify(msg);
-    for (const c of wss.clients) if (c !== except && c.readyState === 1) c.send(s);
+    for (const c of wss.clients) if (c !== except && c.authed && c.readyState === 1) c.send(s);
+  }
+
+  function sendState(ws) {
+    ws.send(JSON.stringify({
+      type: 'state', show, local: ws.isLocal,
+      ...(ws.isLocal ? { auth: { enabled: auth.enabled }, lan: lanAddresses(server.address().port) } : {}),
+    }));
   }
 
   wss.on('connection', (ws, req) => {
-    ws.isLocal = isLoopback(req.socket.remoteAddress);
-    ws.send(JSON.stringify({ type: 'state', show, local: ws.isLocal }));
+    ws.isLocal = isLocal(req.socket.remoteAddress);
+    ws.ip = req.socket.remoteAddress;
+    ws.authed = ws.isLocal || !auth.enabled;
+    if (ws.authed) sendState(ws);
+    else ws.send(JSON.stringify({ type: 'auth', required: true }));
     ws.on('message', (raw, isBinary) => {
+      // جهاز تاني لسه مدخلش كلمة السر: مفيش غير رسالة الدخول
+      if (!ws.authed) {
+        if (isBinary || raw.length > 4096) return;
+        let m; try { m = JSON.parse(raw); } catch { return; }
+        if (m.type !== 'login') return;
+        const r = auth.login(ws.ip, { password: m.password, token: m.token });
+        if (!r.ok) return ws.send(JSON.stringify({ type: 'authFail', wait: r.wait || 0, byToken: !m.password }));
+        ws.authed = true;
+        if (r.token) ws.send(JSON.stringify({ type: 'token', token: r.token }));
+        return sendState(ws);
+      }
       if (isBinary) {
         // إطار فيديو من الواجهة: [2][w][h][rgb...] أو [3] لإيقاف المصدر
         const b = raw;
@@ -248,14 +283,14 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
         const a = m.action;
         if (!ws.isLocal && touchesScript(show, a)) {
           ws.send(JSON.stringify({ type: 'error', message: 'تعديل السكريبت مسموح فقط من نفس الجهاز اللي شغال عليه البرنامج.' }));
-          ws.send(JSON.stringify({ type: 'state', show, local: ws.isLocal }));
+          sendState(ws);
           return;
         }
         show = applyAction(show, a);
         if (PATCH_ACTIONS.has(a.type)) patch = buildPatch(show);
         if (a.type === 'setGlobal' && a.key === 'crossfader') fade = null;
         if (a.type === 'replaceShow' || a.type === 'setInput') { artIn.setEnabled(show.input.enabled); dmxIn.last = []; }
-        if (a.type === 'replaceShow') broadcast({ type: 'state', show });
+        if (a.type === 'replaceShow') { for (const c of wss.clients) if (c.authed && c.readyState === 1) sendState(c); }
         else broadcast({ type: 'action', action: a }, ws); // المرسِل طبّقه محليًا بالفعل
         scheduleSave();
       } else if (m.type === 'audio') {
@@ -283,6 +318,12 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
             list: patch.universes.map(universeLabel),
             data: u ? Buffer.from(u.data.subarray(0, 512)).toString('base64') : '',
           }));
+        }
+        if (m.cmd === 'setPassword' && ws.isLocal) {
+          auth.setPassword(m.password);
+          // أي جهاز تاني كان داخل لازم يدخل بكلمة السر الجديدة
+          for (const c of wss.clients) if (!c.isLocal) c.close(4001, 'password changed');
+          for (const c of wss.clients) if (c.isLocal && c.readyState === 1) c.send(JSON.stringify({ type: 'authInfo', enabled: auth.enabled }));
         }
         if (m.cmd === 'serialPorts') {
           listSerialPorts().then((r) => { if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'serialPorts', ...r })); });

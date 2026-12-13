@@ -86,6 +86,11 @@ export function applyAction(s, a) {
       s.decks[a.deck].layers.push(l);
       break;
     }
+    case 'setDeckLayers': { // قالب جاهز: بيستبدل كل طبقات الـ Deck
+      if (!s.decks[a.deck] || !Array.isArray(a.layers)) break;
+      s.decks[a.deck].layers = a.layers.filter((l) => l && EFFECTS[l.effect]).slice(0, 32).map((l) => ({ ...newLayer(l.effect), ...clone(l), params: { ...defaultParams(l.effect), ...clone(l.params || {}) } }));
+      break;
+    }
     case 'removeLayer':
       s.decks[a.deck].layers = s.decks[a.deck].layers.filter((l) => l.id !== a.id);
       break;

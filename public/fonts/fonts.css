@@ -1,0 +1,13 @@
+/* خطوط عربية مدمجة (رخصة OFL — انظر OFL.txt) — تُستخدم في رسم النصوص على الشاشة */
+@font-face { font-family: 'AM Cairo'; font-weight: 700; font-display: block; src: url(cairo-arabic.woff2) format('woff2'); unicode-range: U+0600-06FF,U+0750-077F,U+08A0-08FF,U+200C-200E,U+FB50-FDFF,U+FE70-FEFC; }
+@font-face { font-family: 'AM Cairo'; font-weight: 700; font-display: block; src: url(cairo-latin.woff2) format('woff2'); unicode-range: U+0000-00FF,U+2000-206F,U+20AC,U+2122; }
+@font-face { font-family: 'AM Tajawal'; font-weight: 700; font-display: block; src: url(tajawal-arabic.woff2) format('woff2'); unicode-range: U+0600-06FF,U+0750-077F,U+08A0-08FF,U+200C-200E,U+FB50-FDFF,U+FE70-FEFC; }
+@font-face { font-family: 'AM Tajawal'; font-weight: 700; font-display: block; src: url(tajawal-latin.woff2) format('woff2'); unicode-range: U+0000-00FF,U+2000-206F,U+20AC,U+2122; }
+@font-face { font-family: 'AM Amiri'; font-weight: 700; font-display: block; src: url(amiri-arabic.woff2) format('woff2'); unicode-range: U+0600-06FF,U+0750-077F,U+08A0-08FF,U+200C-200E,U+FB50-FDFF,U+FE70-FEFC; }
+@font-face { font-family: 'AM Amiri'; font-weight: 700; font-display: block; src: url(amiri-latin.woff2) format('woff2'); unicode-range: U+0000-00FF,U+2000-206F,U+20AC,U+2122; }
+@font-face { font-family: 'AM Reem Kufi'; font-weight: 700; font-display: block; src: url(reem-kufi-arabic.woff2) format('woff2'); unicode-range: U+0600-06FF,U+0750-077F,U+08A0-08FF,U+200C-200E,U+FB50-FDFF,U+FE70-FEFC; }
+@font-face { font-family: 'AM Reem Kufi'; font-weight: 700; font-display: block; src: url(reem-kufi-latin.woff2) format('woff2'); unicode-range: U+0000-00FF,U+2000-206F,U+20AC,U+2122; }
+@font-face { font-family: 'AM Changa'; font-weight: 700; font-display: block; src: url(changa-arabic.woff2) format('woff2'); unicode-range: U+0600-06FF,U+0750-077F,U+08A0-08FF,U+200C-200E,U+FB50-FDFF,U+FE70-FEFC; }
+@font-face { font-family: 'AM Changa'; font-weight: 700; font-display: block; src: url(changa-latin.woff2) format('woff2'); unicode-range: U+0000-00FF,U+2000-206F,U+20AC,U+2122; }
+@font-face { font-family: 'AM Lalezar'; font-weight: 700; font-display: block; src: url(lalezar-arabic.woff2) format('woff2'); unicode-range: U+0600-06FF,U+0750-077F,U+08A0-08FF,U+200C-200E,U+FB50-FDFF,U+FE70-FEFC; }
+@font-face { font-family: 'AM Lalezar'; font-weight: 700; font-display: block; src: url(lalezar-latin.woff2) format('woff2'); unicode-range: U+0000-00FF,U+2000-206F,U+20AC,U+2122; }

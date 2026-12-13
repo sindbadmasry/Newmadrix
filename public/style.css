@@ -144,3 +144,15 @@ canvas.waveform { height: 140px; margin-top: 8px; cursor: pointer; image-renderi
 .tl-transport { margin-top: 8px; }
 .tl-go { border-color: var(--a); }
 .presets { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
+
+/* الدخول بكلمة السر */
+.login-overlay { position: fixed; inset: 0; z-index: 1000; background: rgba(5, 8, 14, .92); display: flex; align-items: center; justify-content: center; }
+.login-box { background: var(--panel, #161b26); border: 1px solid var(--line, #2a3242); border-radius: 12px; padding: 24px; width: min(360px, 92vw); display: flex; flex-direction: column; gap: 12px; text-align: center; }
+.login-box h2 { margin: 0; }
+.login-box input { font-size: 18px; padding: 10px; text-align: center; }
+.login-box button { font-size: 16px; padding: 10px; }
+.ok { color: #3ddc84; }
+.params .param { min-width: 0; }
+.params .param select { min-width: 0; max-width: 100%; flex: 1; }
+.params .param input[type=number] { width: 100px; min-width: 0; }
+.login-msg { font-family: inherit; min-height: 1.4em; margin: 0; }

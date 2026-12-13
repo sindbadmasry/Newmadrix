@@ -94,6 +94,7 @@ export function touchesScript(show, a) {
     case 'setParam':
     case 'applyPreset': return isScript(show.decks[a.deck]?.layers.find((l) => l.id === a.id));
     case 'savePreset': return a.effect === 'script';
+    case 'setDeckLayers': return Array.isArray(a.layers) && a.layers.some(isScript);
     case 'replaceShow': {
       const s = a.show || {};
       const layers = [
