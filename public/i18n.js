@@ -460,6 +460,17 @@ const EN = {
   'مشهد منطقة رقم N (0 = إطفاء)': 'Scene of zone N (0 = off)', 'شفافية طبقة (A أو B، رقم الطبقة من 1)': 'Layer opacity (A or B, layer number from 1)',
   'تشغيل/إطفاء طبقة': 'Layer on/off', 'وقت Timecode للتايم لاين (OSC بس)': 'Timecode time for the timeline (OSC only)',
   'كلمة سر': 'Password', 'حفظ': 'Save', 'tc ثواني': 'tc seconds', 'autofade [ث]': 'autofade [s]', 'الإرسال للشاشات': 'Output to screens', 'تجميد': 'Freeze',
+  // 3D
+  'نفس الصورة في كل الشرايح': 'Same image on every slice', 'الصورة بتمشي للخلف (تأخير)': 'Image travels backwards (delay)', 'بتخفت للخلف': 'Fades towards the back',
+  'الشريحة الأمامية بس': 'Front slice only', 'الشريحة الخلفية بس': 'Back slice only',
+  '3D كرة': '3D sphere', '3D سطح بيلف': '3D rotating plane', '3D سحاب': '3D clouds', '3D مطر': '3D rain',
+  'سُمك القشرة': 'Shell thickness', 'بتكبر وتصغر': 'Pulsing',
+  '🧊 مؤثر 3D: بيرسم الحجم كله بنفسه.': '🧊 3D effect: it draws the whole volume itself.', '🧊 العمق': '🧊 Depth',
+  'التأخير بين الشرايح': 'Delay between slices', '${v} ث': '${1} s',
+  'العرض × الارتفاع × العمق': 'Width × height × depth', 'العمق: عدد الشرايح (1 = شاشة عادية)': 'Depth: number of slices (1 = flat screen)',
+  'عرض المصفوفة 3D أو الشرايح جنب بعض': 'Show the matrix in 3D or as stacked slices',
+  '${w} × ${h} × ${d} بكسل': '${1} × ${2} × ${3} px',
+  'العمق أكبر من 1 = مصفوفة 3D (مكعب LED): الشرايح بتتعامل في الباتش كأنها فوق بعض — الشريحة z بتبدأ من الصف z × الارتفاع. المؤثرات العادية بتتوزع على الشرايح حسب إعداد "العمق" في كل طبقة، ومؤثرات 3D بترسم الحجم كله.': 'Depth above 1 = 3D matrix (LED cube): in the patch the slices are stacked on top of each other, slice z starts at row z × height. Normal effects are spread over the slices by each layer\'s "Depth" setting; 3D effects draw the whole volume.',
 };
 
 // كلمات بتتغير جوه أي نص (أسماء افتراضية وفواصل عربية)

@@ -338,14 +338,17 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
   // الخرج للأجهزة يفضل بالدقة الكاملة — ده بس اللي بيتعرض في الواجهة
   const PREVIEW_MAX = 16384;
   function sendPreview(frame) {
-    const { w, h } = show.matrix;
+    const { w } = show.matrix, d = Math.max(1, show.matrix.d | 0 || 1), h1 = show.matrix.h, h = h1 * d;
     const step = Math.max(1, Math.ceil(Math.sqrt((w * h) / PREVIEW_MAX)));
-    const pw = Math.ceil(w / step), ph = Math.ceil(h / step), n = pw * ph * 3;
+    // في 3D بناخد الصفوف من كل شريحة لوحدها علشان الشرايح تفضل متساوية في المعاينة
+    const rows = [];
+    for (let z = 0; z < d; z++) for (let y = 0; y < h1; y += step) rows.push(z * h1 + y);
+    const pw = Math.ceil(w / step), ph = rows.length, n = pw * ph * 3;
     const buf = Buffer.allocUnsafe(5 + n * 3);
     buf[0] = 1; buf.writeUInt16LE(pw, 1); buf.writeUInt16LE(ph, 3);
     [frame, mixer.A, mixer.B].forEach((src, k) => {
       let o = 5 + k * n;
-      for (let y = 0; y < h; y += step) {
+      for (const y of rows) {
         for (let x = 0; x < w; x += step) {
           const j = (y * w + x) * 3;
           buf[o++] = src[j] * 255 + 0.5; buf[o++] = src[j + 1] * 255 + 0.5; buf[o++] = src[j + 2] * 255 + 0.5;

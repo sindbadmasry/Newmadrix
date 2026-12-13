@@ -16,7 +16,7 @@ export const ORDER_NAMES = Object.keys(ORDERS);
 export const MAX_DDP_BYTES = 1440 * 1000;
 
 export function buildPatch(show) {
-  const { w, h } = show.matrix;
+  const w = show.matrix.w, h = show.matrix.h * Math.max(1, show.matrix.d | 0 || 1); // في 3D الشرايح فوق بعض
   const universes = new Map(); // key -> { protocol, ip, universe, data, index }
   const map = []; // [pixelIndex, data(Uint8Array), slot, orderArray, universeIndex, segmentIndex]
   let channels = 0;

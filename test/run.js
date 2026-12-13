@@ -1358,6 +1358,55 @@ await test('timeline chases Art-Net timecode in the engine (no UI needed)', asyn
   } finally { sock.close(); ws.close(); await app.close(); }
 });
 
+await test('3D matrix: depth modes, 3D effects, patch and transitions cover all slices', () => {
+  let show = createShow();
+  show = applyAction(show, { type: 'setMatrix', w: 4, h: 2, d: 3 });
+  assert.equal(show.matrix.d, 3);
+  show.decks.A.layers = [{ id: 'a', effect: 'solid', params: { color: '#ff0000' }, opacity: 1, blend: 'normal', on: true }];
+  show.crossfader = 0; show.master = 1;
+  const m = new Mixer();
+  const slice = (o, z) => [...o.subarray(z * 24, z * 24 + 24)].filter((v, i) => i % 3 === 0);
+  let o = m.render(show, 0, 0.02, {});
+  assert.equal(o.length, 4 * 2 * 3 * 3);
+  for (let z = 0; z < 3; z++) assert.ok(slice(o, z).every((v) => v === 1), `copy z=${z}`);
+  show = applyAction(show, { type: 'setLayerDepth', deck: 'A', id: 'a', depth: { mode: 'front' } });
+  o = m.render(show, 0, 0.02, {});
+  assert.ok(slice(o, 0).every((v) => v === 1) && slice(o, 1).every((v) => v === 0) && slice(o, 2).every((v) => v === 0));
+  show = applyAction(show, { type: 'setLayerDepth', deck: 'A', id: 'a', depth: { mode: 'fade' } });
+  o = m.render(show, 0, 0.02, {});
+  assert.ok(Math.abs(slice(o, 1)[0] - 2 / 3) < 1e-6);
+  // تأخير: لون بيتغير؛ الشريحة الخلفية بتعرض القديم
+  show = applyAction(show, { type: 'setLayerDepth', deck: 'A', id: 'a', depth: { mode: 'delay', delay: 0.5 } });
+  for (let f = 0; f <= 60; f++) {
+    show.decks.A.layers[0].params.color = f < 50 ? '#ff0000' : '#0000ff';
+    o = m.render(show, f / 40, 1 / 40, {});
+  }
+  // t=1.5: z0 = الآن (أزرق)، z1 = من نص ثانية (أحمر)، z2 = من ثانية (أحمر)
+  assert.equal(o[2], 1); assert.equal(o[24], 1); assert.equal(o[48], 1);
+  // مؤثر 3D بيرسم كل الحجم وبيختلف بين الشرايح
+  show.decks.A.layers = [{ id: 'p', effect: 'plane3d', params: { ...defaultParams('plane3d'), spin: 0, speed: 0 }, opacity: 1, blend: 'normal', on: true }];
+  show = applyAction(show, { type: 'setMatrix', w: 6, h: 6, d: 6 });
+  o = m.render(show, 0, 0.02, {});
+  const lit = (z) => { let n = 0; for (let i = 0; i < 36; i++) if (o[(z * 36 + i) * 3 + 2] > 0.3) n++; return n; };
+  assert.ok(lit(0) > 0 && lit(5) > 0, 'plane crosses all slices');
+  for (const id of ['sphere3d', 'plane3d', 'noise3d', 'rain3d']) {
+    assert.ok(EFFECTS[id].dim3);
+    const buf = new Float32Array(5 * 4 * 3 * 3), st = {};
+    for (let f = 0; f < 30; f++) EFFECTS[id].render(buf, { w: 5, h: 4, d: 3, t: f / 30, dt: 1 / 30, p: defaultParams(id), st });
+    assert.ok(buf.every((v) => Number.isFinite(v) && v >= 0 && v <= 1.0001), id);
+  }
+  // الباتش: باتش تلقائي بيغطي كل الشرايح
+  show = applyAction(show, { type: 'autoPatch', id: 's' });
+  assert.equal(show.patch.segments[0].h, 36);
+  const patch = buildPatch(show);
+  assert.equal(patch.universes.reduce((a, u) => a + u.data.length, 0) >= 6 * 36 * 3, true);
+  fillDmx(patch, o, 1);
+  // انتقال بشكل على 3D: الخريطة بتتكرر لكل شريحة
+  show.transition = { type: 'wipe', soft: 0.2 }; show.crossfader = 0.5;
+  o = m.render(show, 0, 0.02, {});
+  assert.equal(o.length, 6 * 36 * 3);
+});
+
 console.log(`\n${passed} اختبار ناجح`);
 // لو فيه حاجة لسه مفتوحة (منفذ أو مؤقت) ما تمنعش البرنامج إنه يخلص
 setTimeout(() => process.exit(process.exitCode ?? 0), 500).unref();

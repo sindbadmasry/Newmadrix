@@ -160,3 +160,46 @@ export function applyFilters(buf, W, H, filters, st) {
     }
   }
 }
+
+// ---------- العمق (مصفوفات 3D) ----------
+// المصفوفة 3D = شرايح فوق بعض: الشريحة z بتاخد الصفوف z*h .. z*h+h-1 (الأمامية z=0)
+// المؤثر العادي (2D) بيترسم مرة واحدة ويتوزع على الشرايح حسب "العمق":
+export const DEPTH_MODES = [
+  ['copy', 'نفس الصورة في كل الشرايح'], ['delay', 'الصورة بتمشي للخلف (تأخير)'], ['fade', 'بتخفت للخلف'],
+  ['front', 'الشريحة الأمامية بس'], ['back', 'الشريحة الخلفية بس'],
+];
+const DEPTH_IDS = new Set(DEPTH_MODES.map(([k]) => k));
+export function normDepth(x) {
+  x = x || {};
+  const delay = Number(x.delay);
+  return { mode: DEPTH_IDS.has(x.mode) ? x.mode : 'copy', delay: Number.isFinite(delay) ? Math.max(0.01, Math.min(2, delay)) : 0.1 };
+}
+
+// بتوزّع صورة 2D (w×h) على d شرايح في dst (w×h·d)
+export function expandDepth(dst, src, w, h, d, depth, st, t) {
+  const n = w * h * 3, mode = depth ? depth.mode : 'copy';
+  if (mode === 'delay') {
+    // تاريخ آخر الصور: الشريحة z بتعرض الصورة اللي كانت من z × التأخير
+    const dl = depth.delay;
+    const keep = Math.max(2, Math.min(400, Math.ceil(((d - 1) * dl + 0.2) * 60), Math.floor(4e7 / (n * 4)) || 2));
+    if (!st.hist || st.histN !== n) { st.hist = []; st.histN = n; }
+    const H = st.hist;
+    if (H.length && t < H[H.length - 1].t) H.length = 0; // الوقت رجع لورا: نبدأ من جديد
+    const rec = H.length >= keep ? H.shift() : { buf: new Float32Array(n), t: 0 };
+    rec.buf.set(src); rec.t = t; H.push(rec);
+    let j = H.length - 1;
+    for (let z = 0; z < d; z++) {
+      const want = t - z * dl + 1e-6;
+      while (j >= 0 && H[j].t > want) j--;
+      if (j >= 0) dst.set(H[j].buf, z * n); else dst.fill(0, z * n, z * n + n);
+    }
+    return;
+  }
+  for (let z = 0; z < d; z++) {
+    const o = z * n;
+    if (mode === 'front' && z > 0) { dst.fill(0, o, o + n); continue; }
+    if (mode === 'back' && z < d - 1) { dst.fill(0, o, o + n); continue; }
+    if (mode === 'fade') { const k = 1 - z / d; for (let i = 0; i < n; i++) dst[o + i] = src[i] * k; continue; }
+    dst.set(src, o);
+  }
+}

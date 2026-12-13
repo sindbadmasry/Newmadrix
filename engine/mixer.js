@@ -1,7 +1,7 @@
 // الميكسر: يرسم طبقات كل Deck ثم يمزج A و B بالـ Crossfader
 import { EFFECTS, beatEnvelope, transitionMap } from '../public/shared/effects.js';
 import { runScript } from './script.js';
-import { isMapped, mapSize, mapInto, applyFilters } from '../public/shared/layerfx.js';
+import { isMapped, mapSize, mapInto, applyFilters, expandDepth } from '../public/shared/layerfx.js';
 
 export class Mixer {
   constructor() {
@@ -37,16 +37,28 @@ export class Mixer {
       this.tmp.fill(0);
       try {
         const t = layer.tempo && ctx.beat ? ctx.beat.pos / 2 : ctx.t;
-        const m = layer.map;
-        if (isMapped(m)) {
-          // المؤثر بيترسم بحجم المكان بتاعه، وبعدين بيتنقل للشاشة (دوران، تكرار، قلب)
-          const [sw, sh] = mapSize(m, ctx.w, ctx.h);
-          if (!st.mbuf || st.mbuf.length !== sw * sh * 3) st.mbuf = new Float32Array(sw * sh * 3);
-          st.mbuf.fill(0);
-          fx.render(st.mbuf, { ...ctx, w: sw, h: sh, t, p: layer.params, st });
-          mapInto(this.tmp, ctx.w, ctx.h, st.mbuf, sw, sh, m);
-        } else fx.render(this.tmp, { ...ctx, t, p: layer.params, st });
-        if (layer.filters && layer.filters.length) applyFilters(this.tmp, ctx.w, ctx.h, layer.filters, st);
+        const { w, h, d } = ctx, n2 = w * h * 3;
+        const filters = layer.filters && layer.filters.length ? layer.filters : null;
+        if (d > 1 && fx.dim3) {
+          // مؤثر 3D: بيرسم كل الحجم مرة واحدة، والفلاتر على كل شريحة لوحدها
+          fx.render(this.tmp, { ...ctx, t, p: layer.params, st });
+          if (filters) for (let z = 0; z < d; z++) applyFilters(this.tmp.subarray(z * n2, z * n2 + n2), w, h, filters, st);
+        } else {
+          // مؤثر 2D: بيترسم بحجم شريحة واحدة، ولو فيه عمق بيتوزع على الشرايح
+          let flat = this.tmp;
+          if (d > 1) { if (!st.flat || st.flat.length !== n2) st.flat = new Float32Array(n2); flat = st.flat; flat.fill(0); }
+          const m = layer.map;
+          if (isMapped(m)) {
+            // المؤثر بيترسم بحجم المكان بتاعه، وبعدين بيتنقل للشاشة (دوران، تكرار، قلب)
+            const [sw, sh] = mapSize(m, w, h);
+            if (!st.mbuf || st.mbuf.length !== sw * sh * 3) st.mbuf = new Float32Array(sw * sh * 3);
+            st.mbuf.fill(0);
+            fx.render(st.mbuf, { ...ctx, w: sw, h: sh, d: 1, t, p: layer.params, st });
+            mapInto(flat, w, h, st.mbuf, sw, sh, m);
+          } else fx.render(flat, { ...ctx, d: 1, t, p: layer.params, st });
+          if (filters) applyFilters(flat, w, h, filters, st);
+          if (d > 1) expandDepth(this.tmp, flat, w, h, d, layer.depth, st, t);
+        }
       } catch (e) {
         continue; // مؤثر معطوب لا يوقف العرض كله
       }
@@ -57,10 +69,10 @@ export class Mixer {
   }
 
   render(show, t, dt, audio, inputs = {}, beat = null) {
-    const { w, h } = show.matrix;
-    this.ensure(w, h);
+    const { w, h } = show.matrix, d = Math.max(1, show.matrix.d | 0 || 1);
+    this.ensure(w, h * d);
     this.errors = {};
-    const ctx = { w, h, t, dt, audio, inputs, runScript, beat };
+    const ctx = { w, h, d, t, dt, audio, inputs, runScript, beat };
     const a = this.renderDeck(show.decks.A, this.A, ctx);
     const b = this.renderDeck(show.decks.B, this.B, ctx);
     // تنظيف حالات الطبقات المحذوفة
@@ -75,8 +87,14 @@ export class Mixer {
       return out;
     }
     // انتقال بشكل: كل بكسل بيقلب من A لـ B في وقته حسب الخريطة، والنعومة بتحدد عرض الحافة
-    const key = `${tr.type}|${w}|${h}`;
-    if (this.trKey !== key) { this.trKey = key; this.trMap = transitionMap(tr.type, w, h); }
+    const key = `${tr.type}|${w}|${h}|${d}`;
+    if (this.trKey !== key) {
+      // في 3D كل شريحة بتاخد نفس شكل الانتقال
+      this.trKey = key;
+      const one = transitionMap(tr.type, w, h);
+      this.trMap = new Float32Array(one.length * d);
+      for (let z = 0; z < d; z++) this.trMap.set(one, z * one.length);
+    }
     const T = this.trMap, soft = Math.max(0.01, Math.min(1, tr.soft ?? 0.2)), xs = x * (1 + soft);
     for (let i = 0, o = 0; i < T.length; i++, o += 3) {
       let k = (xs - T[i]) / soft;

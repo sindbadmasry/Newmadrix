@@ -22,7 +22,7 @@ export class ZoneRenderer {
 
   // out: الخرج الرئيسي (بعد الماستر)، m: الماستر (0 لو إطفاء كامل)
   apply(show, out, t, dt, audio, inputs, beat, m) {
-    const W = show.matrix.w, H = show.matrix.h;
+    const W = show.matrix.w, H = show.matrix.h * Math.max(1, show.matrix.d | 0 || 1);
     const used = new Set(), live = new Set();
     for (const z of show.zones || []) {
       if (!z.on) continue;

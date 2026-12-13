@@ -878,6 +878,105 @@ export const EFFECTS = {
     },
   },
 
+  // ---------- مؤثرات 3D (بتشتغل على كل الحجم؛ في الشاشة العادية بتبان كقطاع) ----------
+  sphere3d: {
+    name: '3D كرة',
+    dim3: true,
+    params: [
+      { k: 'speed', type: 'range', min: 0, max: 3, step: 0.01, d: 0.5, label: 'السرعة' },
+      { k: 'size', type: 'range', min: 0.1, max: 1.5, step: 0.01, d: 0.9, label: 'الحجم' },
+      { k: 'shell', type: 'range', min: 0.05, max: 1, step: 0.01, d: 0.25, label: 'سُمك القشرة' },
+      { k: 'pulse', type: 'bool', d: true, label: 'بتكبر وتصغر' },
+      PAL_PARAM,
+    ],
+    render(out, { w, h, d = 1, t, p }) {
+      const cx = (w - 1) / 2, cy = (h - 1) / 2, cz = (d - 1) / 2, R0 = Math.max(w, h, d) / 2;
+      const R = R0 * p.size * (p.pulse ? 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(t * p.speed * TAU)) : 1);
+      const sh = Math.max(0.5, p.shell * R0), L = palLut(p.pal);
+      for (let z = 0; z < d; z++) for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const r = Math.hypot(x - cx, y - cy, (z - cz) * (d > 1 ? 1 : 0));
+        const k = clamp01(1 - Math.abs(r - R) / sh);
+        const j = hueIndex(r / (R0 * 2) + t * 0.1), o = ((z * h + y) * w + x) * 3;
+        out[o] = L[j] * k; out[o + 1] = L[j + 1] * k; out[o + 2] = L[j + 2] * k;
+      }
+    },
+  },
+
+  plane3d: {
+    name: '3D سطح بيلف',
+    dim3: true,
+    params: [
+      { k: 'speed', type: 'range', min: -3, max: 3, step: 0.01, d: 0.4, label: 'السرعة' },
+      { k: 'spin', type: 'range', min: -2, max: 2, step: 0.01, d: 0.15, label: 'سرعة الدوران' },
+      { k: 'width', type: 'range', min: 0.3, max: 6, step: 0.1, d: 1.2, label: 'السُمك' },
+      { k: 'color', type: 'color', d: '#00c8ff', label: 'اللون' },
+      { k: 'rainbow', type: 'bool', d: false, label: 'ألوان متغيرة' },
+      PAL_PARAM,
+    ],
+    render(out, { w, h, d = 1, t, p }) {
+      const a = t * p.spin * TAU, b = t * p.spin * 0.7 * TAU;
+      const nx = Math.cos(a) * Math.cos(b), ny = Math.sin(b), nz = Math.sin(a) * Math.cos(b);
+      const cx = (w - 1) / 2, cy = (h - 1) / 2, cz = (d - 1) / 2, span = Math.hypot(w, h, d) / 2;
+      const pos = Math.sin(t * p.speed * TAU) * span, inv = 1 / p.width;
+      const c = p.rainbow ? palColor(p.pal, t * 0.1) : hex(p.color);
+      for (let z = 0; z < d; z++) for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const dist = (x - cx) * nx + (y - cy) * ny + (z - cz) * nz - pos;
+        const k = clamp01(1 - Math.abs(dist) * inv), o = ((z * h + y) * w + x) * 3;
+        out[o] = c[0] * k; out[o + 1] = c[1] * k; out[o + 2] = c[2] * k;
+      }
+    },
+  },
+
+  noise3d: {
+    name: '3D سحاب',
+    dim3: true,
+    params: [
+      { k: 'scale', type: 'range', min: 0.2, max: 5, step: 0.05, d: 1.5, label: 'الحجم' },
+      { k: 'speed', type: 'range', min: 0, max: 3, step: 0.01, d: 0.4, label: 'السرعة' },
+      { k: 'contrast', type: 'range', min: 0.2, max: 3, step: 0.05, d: 1.6, label: 'التباين' },
+      PAL_PARAM,
+    ],
+    render(out, { w, h, d = 1, t, p }) {
+      const s = (p.scale * 4) / Math.max(w, h, d), tt = t * p.speed, L = palLut(p.pal);
+      for (let z = 0; z < d; z++) for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const v0 = 0.65 * noise3(x * s + tt, y * s, z * s + tt * 0.5) + 0.35 * noise3(x * s * 2, y * s * 2 + tt, z * s * 2 + 9);
+        const v = clamp01(0.5 + (v0 - 0.5) * p.contrast * 1.6), k = clamp01(v * 1.6 - 0.3);
+        const j = hueIndex(v + tt * 0.05), o = ((z * h + y) * w + x) * 3;
+        out[o] = L[j] * k; out[o + 1] = L[j + 1] * k; out[o + 2] = L[j + 2] * k;
+      }
+    },
+  },
+
+  rain3d: {
+    name: '3D مطر',
+    dim3: true,
+    params: [
+      { k: 'color', type: 'color', d: '#60c0ff', label: 'اللون' },
+      { k: 'density', type: 'range', min: 0.05, max: 3, step: 0.05, d: 0.6, label: 'الكثافة' },
+      { k: 'speed', type: 'range', min: 1, max: 60, step: 1, d: 14, label: 'السرعة' },
+      { k: 'trail', type: 'range', min: 0.5, max: 8, step: 0.1, d: 3, label: 'طول الذيل' },
+    ],
+    render(out, { w, h, d = 1, dt, p, st }) {
+      if (!st.drops) st.drops = [];
+      const cols = w * d;
+      if (Math.random() < p.density * cols * dt * 0.2 && st.drops.length < 2000) {
+        st.drops.push({ x: Math.floor(Math.random() * w), z: Math.floor(Math.random() * d), y: -1, v: p.speed * (0.7 + Math.random() * 0.6) });
+      }
+      const c = hex(p.color);
+      out.fill(0);
+      st.drops = st.drops.filter((q) => {
+        q.y += q.v * dt;
+        for (let i = 0; i < Math.ceil(p.trail) + 1; i++) {
+          const y = Math.floor(q.y) - i;
+          if (y < 0 || y >= h) continue;
+          const k = clamp01(1 - i / p.trail), o = ((q.z * h + y) * w + q.x) * 3;
+          out[o] = Math.max(out[o], c[0] * k); out[o + 1] = Math.max(out[o + 1], c[1] * k); out[o + 2] = Math.max(out[o + 2], c[2] * k);
+        }
+        return q.y - p.trail < h;
+      });
+    },
+  },
+
   video: {
     name: 'فيديو / كاميرا',
     params: [

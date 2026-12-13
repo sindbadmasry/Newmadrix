@@ -8,7 +8,7 @@ import { createPatchUI } from './patch-ui.js';
 import { createAudio } from './audio.js';
 import { createTimeline } from './timeline.js';
 import { tr, setLang, getLang, initialLang } from './i18n.js';
-import { DEFAULT_MAP, TILES, FILTERS, normMap, isMapped } from './shared/layerfx.js';
+import { DEFAULT_MAP, TILES, FILTERS, DEPTH_MODES, normMap, normDepth, isMapped } from './shared/layerfx.js';
 import { SCHED_ACTIONS, DAY_NAMES, STARTUP_ACTIONS, nextEvent } from './shared/schedule.js';
 import { ensureRasters, RASTER, toB64 } from './raster.js';
 
@@ -18,7 +18,8 @@ const $ = (s) => document.querySelector(s);
 
 let show = null;
 let ws = null;
-const ui = { tab: 'layers', deck: 'A', dirty: false, local: true };
+const ui = { tab: 'layers', deck: 'A', dirty: false, local: true, view3d: true };
+document.getElementById('btn3d').onclick = () => { ui.view3d = !ui.view3d; updateTop(); };
 let live = { cue: { active: false, index: -1 }, out: {} };
 
 // ---------- أداة بناء عناصر ----------
@@ -146,9 +147,57 @@ function drawFrames(buf) {
   const dv = new DataView(buf);
   const w = dv.getUint16(1, true), hh = dv.getUint16(3, true), n = w * hh * 3;
   const bytes = new Uint8Array(buf, 5);
+  const depth = show ? Math.max(1, show.matrix.d || 1) : 1;
+  if (depth > 1 && hh % depth === 0) {
+    // 3D: الباتش محتاج الشرايح فوق بعض (زي ما هي في الباتش)، غير كده 3D أو شبكة شرايح
+    const h1 = hh / depth, show3 = (cv, rgb) => (ui.view3d ? draw3d(cv, rgb, w, h1, depth) : draw(cv, tileSlices(rgb, w, h1, depth), ...tileSize(w, h1, depth)));
+    if (ui.tab === 'patch') draw($('#cvOut'), bytes.subarray(0, n), w, hh, true);
+    else show3($('#cvOut'), bytes.subarray(0, n));
+    show3($('#cvA'), bytes.subarray(n, 2 * n));
+    show3($('#cvB'), bytes.subarray(2 * n, 3 * n));
+    return;
+  }
   draw($('#cvOut'), bytes.subarray(0, n), w, hh, true);
   draw($('#cvA'), bytes.subarray(n, 2 * n), w, hh);
   draw($('#cvB'), bytes.subarray(2 * n, 3 * n), w, hh);
+}
+
+// الشرايح في شبكة (بفاصل بكسل أسود) بدل ما تبقى فوق بعض
+const tileSize = (w, h, d) => { const cols = Math.ceil(Math.sqrt(d)); return [cols * (w + 1) - 1, Math.ceil(d / cols) * (h + 1) - 1]; };
+function tileSlices(rgb, w, h, d) {
+  const cols = Math.ceil(Math.sqrt(d)), [W, H] = tileSize(w, h, d), out = new Uint8Array(W * H * 3);
+  for (let z = 0; z < d; z++) {
+    const ox = (z % cols) * (w + 1), oy = Math.floor(z / cols) * (h + 1);
+    for (let y = 0; y < h; y++) out.set(rgb.subarray(((z * h + y) * w) * 3, ((z * h + y) * w + w) * 3), ((oy + y) * W + ox) * 3);
+  }
+  return out;
+}
+
+// معاينة 3D: الشرايح ورا بعض بإسقاط مائل، والأمامية (z=0) قدام. البكسلات المطفية شفافة
+function draw3d(cv, rgb, w, h, d) {
+  const dpr = window.devicePixelRatio || 1, ox = 0.55, oy = 0.4;
+  const c = Math.max(2, Math.min((cv.clientWidth * dpr) / (w + (d - 1) * ox), 900 / (h + (d - 1) * oy)));
+  const W = Math.ceil((w + (d - 1) * ox) * c), H = Math.ceil((h + (d - 1) * oy) * c);
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#07080b'; ctx.fillRect(0, 0, W, H);
+  const px = (x, z) => (x + z * ox) * c, py = (y, z) => (y + (d - 1 - z) * oy) * c;
+  // حدود الحجم
+  ctx.strokeStyle = 'rgba(120,140,170,0.35)'; ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (const [x, y] of [[0, 0], [w, 0], [0, h], [w, h]]) { ctx.moveTo(px(x, 0), py(y, 0)); ctx.lineTo(px(x, d - 1), py(y, d - 1)); }
+  for (const z of [0, d - 1]) ctx.rect(px(0, z), py(0, z), w * c, h * c);
+  ctx.stroke();
+  const s = Math.max(1, c * (d > 4 ? 0.42 : 0.7)); // نقط صغيرة علشان الشرايح اللي ورا تبان
+  for (let z = d - 1; z >= 0; z--) {
+    const fog = 0.45 + 0.55 * (1 - z / Math.max(1, d - 1));
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const j = ((z * h + y) * w + x) * 3, r = rgb[j], g = rgb[j + 1], b = rgb[j + 2];
+      if (r + g + b < 12) continue;
+      ctx.fillStyle = `rgb(${r * fog | 0},${g * fog | 0},${b * fog | 0})`;
+      ctx.fillRect(px(x, z) + (c - s) / 2, py(y, z) + (c - s) / 2, s, s);
+    }
+  }
 }
 
 function draw(cv, rgb, w, hh, main) {
@@ -195,7 +244,10 @@ function updateTop() {
   $('#trType').value = tr.type;
   if (document.activeElement !== $('#trSoft')) $('#trSoft').value = tr.soft;
   $('#trSoftBox').hidden = tr.type === 'fade';
-  $('#matrixInfo').textContent = `${show.matrix.w} × ${show.matrix.h} بكسل`;
+  const dep = show.matrix.d || 1;
+  $('#matrixInfo').textContent = dep > 1 ? `${show.matrix.w} × ${show.matrix.h} × ${dep} بكسل` : `${show.matrix.w} × ${show.matrix.h} بكسل`;
+  $('#btn3d').hidden = dep <= 1;
+  $('#btn3d').classList.toggle('on', !!ui.view3d);
   document.querySelectorAll('.deck').forEach((d) => d.classList.toggle('editing', d.dataset.deck === ui.deck));
 }
 
@@ -330,6 +382,7 @@ function layerExtras(deck, l) {
       h('label', { class: 'param' }, h('span', {}, 'قلب فوق/تحت'), h('input', { type: 'checkbox', checked: m.flipY, onchange: (e) => setMap('flipY', e.target.checked) })),
       h('div', { class: 'param' }, h('button', { class: 'small', onclick: () => act({ type: 'setLayerMap', deck, id: l.id, map: DEFAULT_MAP }, true) }, 'الشاشة كلها (رجوع)')),
     ),
+    (show.matrix.d || 1) > 1 && depthRow(deck, l),
     h('div', { class: 'filters' },
       fl.map((f, i) => {
         const out = h('output', {}, `${Math.round(f.k * 100)}%`);
@@ -346,6 +399,18 @@ function layerExtras(deck, l) {
       h('div', { class: 'row' }, addSel, h('span', { class: 'muted' }, 'الفلاتر بتتطبق بالترتيب على الطبقة دي بس.')),
     ),
   );
+}
+
+// العمق في مصفوفة 3D: المؤثر العادي بيتوزع على الشرايح إزاي
+function depthRow(deck, l) {
+  if (EFFECTS[l.effect] && EFFECTS[l.effect].dim3) return h('p', { class: 'hint' }, '🧊 مؤثر 3D: بيرسم الحجم كله بنفسه.');
+  const dp = normDepth(l.depth);
+  const set = (k, v) => act({ type: 'setLayerDepth', deck, id: l.id, depth: { ...dp, [k]: v } }, k === 'mode');
+  const out = h('output', {}, `${dp.delay.toFixed(2)} ث`);
+  return h('div', { class: 'params' },
+    h('label', { class: 'param' }, h('span', {}, '🧊 العمق'), h('select', { onchange: (e) => set('mode', e.target.value) }, opts(DEPTH_MODES, dp.mode))),
+    dp.mode === 'delay' && h('label', { class: 'param' }, h('span', {}, 'التأخير بين الشرايح'),
+      h('input', { type: 'range', min: 0.01, max: 1, step: 0.01, value: dp.delay, oninput: (e) => { out.textContent = `${(+e.target.value).toFixed(2)} ث`; set('delay', +e.target.value); } }), out));
 }
 
 // ---------- قوالب جاهزة للنصوص واللافتات ----------
@@ -636,12 +701,14 @@ function renderCues() {
 function renderSettings() {
   const wIn = h('input', { type: 'number', min: 1, max: 1024, value: show.matrix.w });
   const hIn = h('input', { type: 'number', min: 1, max: 1024, value: show.matrix.h });
+  const dIn = h('input', { type: 'number', min: 1, max: 64, value: show.matrix.d || 1, title: 'العمق: عدد الشرايح (1 = شاشة عادية)' });
   const num = (label, val, attrs, onchange) => h('label', { class: 'param' }, h('span', {}, label), h('input', { type: 'number', value: val, ...attrs, onchange }));
   return h('div', { class: 'grid2' },
     h('fieldset', {}, h('legend', {}, 'المصفوفة'),
-      h('div', { class: 'param' }, h('span', {}, 'العرض × الارتفاع'), wIn, '×', hIn,
-        h('button', { onclick: () => act({ type: 'setMatrix', w: +wIn.value, h: +hIn.value }) }, 'تطبيق')),
+      h('div', { class: 'param' }, h('span', {}, 'العرض × الارتفاع × العمق'), wIn, '×', hIn, '×', dIn,
+        h('button', { onclick: () => act({ type: 'setMatrix', w: +wIn.value, h: +hIn.value, d: +dIn.value }) }, 'تطبيق')),
       h('p', { class: 'hint' }, 'بعد تغيير الحجم استخدم "باتش تلقائي" من تبويب الباتش، أو عدّل الأجزاء يدويًا.'),
+      h('p', { class: 'hint' }, 'العمق أكبر من 1 = مصفوفة 3D (مكعب LED): الشرايح بتتعامل في الباتش كأنها فوق بعض — الشريحة z بتبدأ من الصف z × الارتفاع. المؤثرات العادية بتتوزع على الشرايح حسب إعداد "العمق" في كل طبقة، ومؤثرات 3D بترسم الحجم كله.'),
       num('معدل الإطارات (FPS)', show.fps, { min: 1, max: 120 }, (e) => act({ type: 'setGlobal', key: 'fps', value: +e.target.value })),
     ),
     h('fieldset', {}, h('legend', {}, 'الخرج'),

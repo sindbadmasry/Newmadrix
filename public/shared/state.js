@@ -1,6 +1,6 @@
 // حالة العرض + الإجراءات — نفس الكود يعمل في المحرّك وفي الواجهة
 import { EFFECTS, defaultParams, TRANSITIONS } from './effects.js';
-import { normMap, normFilters } from './layerfx.js';
+import { normMap, normFilters, normDepth } from './layerfx.js';
 import { SCHED_ACTIONS, STARTUP_ACTIONS, newSchedEvent, parseTime } from './schedule.js';
 
 export const PLACES = 48;
@@ -30,7 +30,7 @@ export function newZone(s, over = {}) {
 export function createShow() {
   return {
     version: 1,
-    matrix: { w: 32, h: 16 },
+    matrix: { w: 32, h: 16, d: 1 }, // d = العمق (عدد الشرايح في 3D)
     fps: 40,
     master: 1, blackout: false, freeze: false,
     crossfader: 0,
@@ -89,7 +89,7 @@ export const normVideo = (v) => ({
 const findLayer = (s, deck, id) => s.decks[deck]?.layers.find((l) => l.id === id);
 
 // إجراءات تغيّر القيم فقط (لا تحتاج إعادة بناء الواجهة عند المرسِل)
-export const VALUE_ACTIONS = new Set(['setGlobal', 'setParam', 'setLayer', 'setSegment', 'setOutput', 'setCue', 'setInput', 'setTimeline', 'setTlEvent', 'setTransition', 'setSched', 'setZone', 'setLayerMap']);
+export const VALUE_ACTIONS = new Set(['setGlobal', 'setParam', 'setLayer', 'setSegment', 'setOutput', 'setCue', 'setInput', 'setTimeline', 'setTlEvent', 'setTransition', 'setSched', 'setZone', 'setLayerMap', 'setLayerDepth']);
 
 export function applyAction(s, a) {
   switch (a.type) {
@@ -98,6 +98,8 @@ export function applyAction(s, a) {
     case 'setMatrix':
       s.matrix.w = Math.max(1, Math.min(1024, a.w | 0));
       s.matrix.h = Math.max(1, Math.min(1024, a.h | 0));
+      if (a.d !== undefined) s.matrix.d = Math.max(1, Math.min(64, a.d | 0));
+      if (s.matrix.w * s.matrix.h * (s.matrix.d || 1) > 1024 * 1024) s.matrix.d = Math.max(1, Math.floor((1024 * 1024) / (s.matrix.w * s.matrix.h)));
       break;
     case 'setGlobal':
       if (['master', 'blackout', 'freeze', 'fps', 'crossfader'].includes(a.key)) s[a.key] = a.value;
@@ -163,6 +165,11 @@ export function applyAction(s, a) {
     case 'setVideo':
       s.video = normVideo({ ...s.video, ...(a.video || {}) });
       break;
+    case 'setLayerDepth': {
+      const l = findLayer(s, a.deck, a.id);
+      if (l) l.depth = normDepth(a.depth);
+      break;
+    }
     case 'setFilters': {
       const l = findLayer(s, a.deck, a.id);
       if (l) l.filters = normFilters(a.filters);
@@ -255,7 +262,7 @@ export function applyAction(s, a) {
       break;
     case 'autoPatch':
       s.patch.segments = [newSegment({
-        id: a.id, w: s.matrix.w, h: s.matrix.h, protocol: a.protocol || 'artnet',
+        id: a.id, w: s.matrix.w, h: s.matrix.h * (s.matrix.d || 1), protocol: a.protocol || 'artnet',
         ip: a.protocol === 'sacn' ? '' : '255.255.255.255', universe: a.protocol === 'sacn' ? 1 : 0,
       })];
       break;
