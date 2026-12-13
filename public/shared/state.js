@@ -1,5 +1,6 @@
 // حالة العرض + الإجراءات — نفس الكود يعمل في المحرّك وفي الواجهة
 import { EFFECTS, defaultParams, TRANSITIONS } from './effects.js';
+import { SCHED_ACTIONS, STARTUP_ACTIONS, newSchedEvent, parseTime } from './schedule.js';
 
 export const PLACES = 48;
 
@@ -40,6 +41,8 @@ export function createShow() {
     timeline: { events: [], source: 'song', offset: 0, song: '' }, // events: [{ id, t, place, fade }]
     transition: { type: 'fade', soft: 0.2 },
     presets: {}, // effect -> [{ name, params }]
+    startup: { action: 'none', place: 0, output: false }, // البرنامج يعمل إيه أول ما يفتح
+    schedule: [], // جدول المواعيد: شوف shared/schedule.js
   };
 }
 
@@ -60,6 +63,8 @@ export function normalizeShow(s) {
   if (!Array.isArray(out.timeline.events)) out.timeline.events = [];
   out.transition = { ...d.transition, ...(s.transition || {}) };
   out.presets = s.presets && typeof s.presets === 'object' && !Array.isArray(s.presets) ? s.presets : {};
+  out.startup = { ...d.startup, ...(s.startup || {}) };
+  out.schedule = Array.isArray(s.schedule) ? s.schedule : [];
   return out;
 }
 
@@ -67,7 +72,7 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 const findLayer = (s, deck, id) => s.decks[deck]?.layers.find((l) => l.id === id);
 
 // إجراءات تغيّر القيم فقط (لا تحتاج إعادة بناء الواجهة عند المرسِل)
-export const VALUE_ACTIONS = new Set(['setGlobal', 'setParam', 'setLayer', 'setSegment', 'setOutput', 'setCue', 'setInput', 'setTimeline', 'setTlEvent', 'setTransition']);
+export const VALUE_ACTIONS = new Set(['setGlobal', 'setParam', 'setLayer', 'setSegment', 'setOutput', 'setCue', 'setInput', 'setTimeline', 'setTlEvent', 'setTransition', 'setSched']);
 
 export function applyAction(s, a) {
   switch (a.type) {
@@ -91,6 +96,28 @@ export function applyAction(s, a) {
       s.decks[a.deck].layers = a.layers.filter((l) => l && EFFECTS[l.effect]).slice(0, 32).map((l) => ({ ...newLayer(l.effect), ...clone(l), params: { ...defaultParams(l.effect), ...clone(l.params || {}) } }));
       break;
     }
+    case 'setStartup':
+      if (a.key === 'action' && STARTUP_ACTIONS.some(([k]) => k === a.value)) s.startup.action = a.value;
+      if (a.key === 'place') s.startup.place = Math.max(0, Math.min(PLACES - 1, a.value | 0));
+      if (a.key === 'output') s.startup.output = !!a.value;
+      break;
+    case 'addSched':
+      if (s.schedule.length < 200) s.schedule.push(newSchedEvent(a.event || {}));
+      break;
+    case 'setSched': {
+      const e = s.schedule[a.index | 0];
+      if (!e) break;
+      if (a.key === 'on') e.on = !!a.value;
+      if (a.key === 'time' && parseTime(a.value) != null) e.time = a.value;
+      if (a.key === 'action' && SCHED_ACTIONS.some(([k]) => k === a.value)) e.action = a.value;
+      if (a.key === 'place') e.place = Math.max(0, Math.min(PLACES - 1, a.value | 0));
+      if (a.key === 'fade') e.fade = Math.max(0, Math.min(60, Number(a.value) || 0));
+      if (a.key === 'days' && Array.isArray(a.value)) e.days = [...new Set(a.value.map((d) => d | 0).filter((d) => d >= 0 && d < 7))].sort();
+      break;
+    }
+    case 'removeSched':
+      s.schedule.splice(a.index | 0, 1);
+      break;
     case 'removeLayer':
       s.decks[a.deck].layers = s.decks[a.deck].layers.filter((l) => l.id !== a.id);
       break;

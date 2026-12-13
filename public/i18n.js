@@ -371,6 +371,27 @@ const EN = {
   'إلغاء كلمة السر': 'Remove password', 'إلغاء كلمة السر؟ أي حد على الشبكة هيقدر يتحكم.': 'Remove the password? Anyone on the network will be able to control it.',
   'افتح البرنامج من موبايل أو جهاز تاني على نفس الشبكة: ': 'Open the program from a phone or another device on the same network: ',
   'الجهاز ده نفسه مش بيحتاج كلمة سر. كلمة السر بتتخزن مشفّرة، وتغييرها بيخرّج كل الأجهزة التانية.': "This computer never needs the password. It is stored hashed, and changing it logs out every other device.",
+
+  // التشغيل لوحده
+  '⏰ التشغيل لوحده': '⏰ Unattended', 'تشغيل مشهد': 'Play scene', 'تشغيل قائمة التشغيل': 'Start cue list', 'إيقاف قائمة التشغيل': 'Stop cue list',
+  'رجوع النور': 'Lights back on', 'بدء الإرسال': 'Start output', 'إيقاف الإرسال': 'Stop output',
+  'أحد': 'Sun', 'اثنين': 'Mon', 'ثلاثاء': 'Tue', 'أربعاء': 'Wed', 'خميس': 'Thu', 'جمعة': 'Fri', 'سبت': 'Sat',
+  'يكمل اللي كان شغال': 'Continue what was running', 'اللي المفروض شغال حسب الجدول': 'Whatever the schedule says now',
+  '(فارغ)': '(empty)', 'أول ما البرنامج يفتح': 'When the program opens', 'يشغّل': 'Play', 'المشهد': 'Scene',
+  'يبدأ الإرسال لوحده': 'Start output automatically',
+  '"اللي المفروض شغال حسب الجدول": لو الكهربا قطعت ورجعت، البرنامج بيشوف آخر مواعيد في الجدول ويشغّل اللي المفروض يكون شغال دلوقتي.': '"Whatever the schedule says now": after a power cut, the program looks at the latest scheduled events and plays what should be running now.',
+  'التشغيل مع ويندوز': 'Start with Windows', 'يفتح لوحده مع ويندوز': 'Open automatically with Windows', 'يفتح مصغّر': 'Open minimized',
+  'مع "يبدأ الإرسال لوحده" والجدول، الشاشة بتشتغل لوحدها كل ما الكمبيوتر يفتح من غير ما حد يلمسه. فعّل كمان الدخول التلقائي لويندوز من غير كلمة سر.': 'With "Start output automatically" and the schedule, the screen runs by itself whenever the computer starts. Also enable automatic Windows sign-in without a password.',
+  'الاختيار ده موجود في نسخة ويندوز المثبّتة أو المحمولة (ArabMatrix.exe)، مش في المتصفح.': 'This option is available in the installed or portable Windows version (ArabMatrix.exe), not in the browser.',
+  'جدول المواعيد': 'Schedule', 'الحدث الجاي: ${1} — ${2}': 'Next event: ${1} — ${2}', 'مفيش مواعيد.': 'No events.',
+  '+ إضافة ميعاد': '+ Add event', 'الأيام': 'Days', 'يعمل إيه': 'Action', 'انتقال (ث)': 'Fade (s)', 'تشغيل مشهد: ${1}': 'Play scene: ${1}',
+  'مثال: 6 المغرب تشغيل مشهد، 12 بالليل إطفاء كامل، 9 الصبح رجوع النور. الوقت من ساعة الكمبيوتر اللي شغال عليه البرنامج، والجدول بيشتغل حتى لو النافذة مقفولة أو مصغّرة.': 'Example: 6 PM play a scene, midnight blackout, 9 AM lights back on. Times follow the clock of the computer running the program, and the schedule runs even when the window is closed or minimized.',
+  '🔒 وضع العرض فقط': '🔒 Display-only mode', 'قفل التعديل': 'Lock editing', 'رقم سري للقفل': 'PIN for the lock', 'اكتبه تاني': 'Repeat it', '🔒 قفل': '🔒 Lock',
+  'الرقم السري لازم يكون 4 حروف أو أكتر': 'The PIN must be at least 4 characters', 'الرقمين مش زي بعض': "The two PINs don't match",
+  'العرض والجدول بيفضلوا شغالين، بس محدش يقدر يغيّر حاجة (من الجهاز ده ولا من الموبايل) غير لما يكتب الرقم السري. احفظه كويس.': 'The show and schedule keep running, but nobody can change anything (here or from a phone) without the PIN. Keep it safe.',
+  '🔒 وضع العرض فقط — التعديل مقفول': '🔒 Display-only mode — editing is locked', 'فتح القفل': 'Unlock', 'الرقم السري لفتح القفل:': 'PIN to unlock:',
+  'الرقم السري غلط.': 'Wrong PIN.', 'اتقفل التعديل': 'Editing locked', 'اتفتح القفل': 'Unlocked',
+  'البرنامج مقفول (وضع العرض فقط). افتح القفل الأول.': 'The program is locked (display-only mode). Unlock it first.',
 };
 
 // كلمات بتتغير جوه أي نص (أسماء افتراضية وفواصل عربية)

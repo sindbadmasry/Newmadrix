@@ -71,16 +71,42 @@ function migrateOldData() {
   }
 }
 
+let settings = {};
 function loadSettings() {
   settingsFile = path.join(app.getPath('userData'), 'settings.json');
-  try { lang = JSON.parse(fs.readFileSync(settingsFile, 'utf8')).lang === 'en' ? 'en' : 'ar'; } catch {}
+  try { settings = JSON.parse(fs.readFileSync(settingsFile, 'utf8')) || {}; } catch {}
+  lang = settings.lang === 'en' ? 'en' : 'ar';
+}
+function saveSettings(patch) {
+  settings = { ...settings, ...patch };
+  try { fs.writeFileSync(settingsFile, JSON.stringify(settings)); } catch {}
 }
 ipcMain.on('pm:lang', (_e, l) => {
   const next = l === 'en' ? 'en' : 'ar';
   if (next === lang) return;
   lang = next;
-  try { fs.writeFileSync(settingsFile, JSON.stringify({ lang })); } catch {}
+  saveSettings({ lang });
   if (engine) Menu.setApplicationMenu(buildMenu());
+});
+
+// ---------- التشغيل مع ويندوز ----------
+// النسخة المحمولة بتتفك في مجلد مؤقت كل مرة، فلازم نسجّل مسار ملف الـ exe الأصلي
+const loginOpts = () => {
+  const o = { args: ['--autostart'] };
+  if (process.env.PORTABLE_EXECUTABLE_FILE) o.path = process.env.PORTABLE_EXECUTABLE_FILE;
+  return o;
+};
+const autostartSupported = () => app.isPackaged && (process.platform === 'win32' || process.platform === 'darwin');
+const launchedAtLogin = () => process.argv.includes('--autostart') || (process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAtLogin);
+ipcMain.handle('pm:startup:get', () => ({
+  supported: autostartSupported(),
+  autostart: autostartSupported() ? app.getLoginItemSettings(loginOpts()).openAtLogin : false,
+  minimized: !!settings.minimized,
+}));
+ipcMain.handle('pm:startup:set', (_e, v = {}) => {
+  if ('minimized' in v) saveSettings({ minimized: !!v.minimized });
+  if ('autostart' in v && autostartSupported()) app.setLoginItemSettings({ ...loginOpts(), openAtLogin: !!v.autostart });
+  return true;
 });
 
 // ---------- التحديث التلقائي (النسخة المثبّتة على ويندوز) ----------
@@ -219,7 +245,11 @@ async function boot() {
     if (/^https?:\/\//.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
-  win.once('ready-to-show', () => { win.maximize(); win.show(); });
+  // لما يفتح مع ويندوز ومطلوب يفتح مصغّر: يشتغل في شريط المهام من غير ما ياخد الشاشة
+  win.once('ready-to-show', () => {
+    if (launchedAtLogin() && settings.minimized) { win.maximize(); win.minimize(); }
+    else { win.maximize(); win.show(); }
+  });
   win.on('closed', () => { win = null; });
   await win.loadURL(`http://localhost:${engine.port}`);
   setupUpdater();

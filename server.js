@@ -24,6 +24,11 @@ import { renderTest, TEST_MODES } from './engine/testpattern.js';
 import { discover } from './engine/discovery.js';
 import { BeatClock } from './engine/beat.js';
 import { Auth } from './engine/auth.js';
+import { dueEvents, catchUpEvents } from './public/shared/schedule.js';
+
+// وضع العرض فقط: المسموح بس اللي مش بيغيّر حاجة (أو بيانات مشتقة زي صور النص)
+const LOCKED_CMDS = new Set(['dmx', 'serialPorts', 'onset', 'unlock']);
+const lockedAllowed = (a) => a.type === 'setParam' && (a.key === 'bitmap' || a.key === 'atlas');
 import os from 'node:os';
 
 // عناوين الجهاز على الشبكة (علشان تفتح البرنامج من موبايل أو لابتوب تاني)
@@ -44,7 +49,7 @@ const MIME = {
 const PATCH_ACTIONS = new Set(['setMatrix', 'addSegment', 'setSegment', 'removeSegment', 'autoPatch', 'replaceShow']);
 const isLoopback = (a) => a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
 
-export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT, 'data', 'show.json'), authFile, isLocal = isLoopback, log = console.log } = {}) {
+export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT, 'data', 'show.json'), authFile, isLocal = isLoopback, clock = () => new Date(), log = console.log } = {}) {
   const auth = new Auth(authFile || path.join(path.dirname(showFile), 'auth.json'));
   // ---------- تحميل / حفظ العرض ----------
   let show;
@@ -115,6 +120,36 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
     cue.nextBeat = Math.round(beat.pos) + fade + Math.max(1, hold);
   }
 
+  // ---------- جدول المواعيد والتشغيل عند الفتح ----------
+  function runEvent(e, instant) {
+    const fadeDur = instant ? 0 : Math.max(0, Number(e.fade) || 0);
+    switch (e.action) {
+      case 'place': cue.active = false; goPlace(e.place | 0, fadeDur); break;
+      case 'cues': cue.active = true; cue.index = -1; cueStart(0); break;
+      case 'cueStop': cue.active = false; break;
+      case 'blackout': show.blackout = true; broadcastValue('blackout', true); break;
+      case 'unblackout': show.blackout = false; broadcastValue('blackout', false); break;
+      case 'outputOn': case 'outputOff': engineAction({ type: 'setOutput', key: 'enabled', value: e.action === 'outputOn' }); break;
+    }
+    scheduleSave();
+  }
+  let schedMinute = '';
+  function checkSchedule() {
+    const d = clock(), key = `${d.toDateString()} ${d.getHours()}:${d.getMinutes()}`;
+    if (key === schedMinute) return;
+    schedMinute = key;
+    for (const e of dueEvents(show.schedule, d)) runEvent(e, false);
+  }
+  function startupRun() {
+    const st = show.startup || {};
+    if (st.output && !show.output.enabled) engineAction({ type: 'setOutput', key: 'enabled', value: true });
+    if (st.action === 'place') runEvent({ action: 'place', place: st.place }, true);
+    if (st.action === 'cues') runEvent({ action: 'cues' }, true);
+    if (st.action === 'schedule') for (const e of catchUpEvents(show.schedule, clock())) runEvent(e, true);
+    // الحدث اللي ميعاده الدقيقة دي اتطبق خلاص بالـ catch-up
+    const d = clock(); schedMinute = `${d.toDateString()} ${d.getHours()}:${d.getMinutes()}`;
+  }
+
   // ---------- التحكم من كونسول إضاءة (Art-Net In) ----------
   const dmxIn = { last: [], fadeTime: 2 };
   const artIn = new ArtnetInput({
@@ -159,6 +194,7 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
       if (k >= 1) fade = null;
     }
     beat.advance(dt);
+    checkSchedule();
     if (cue.active && (show.cueUnit === 'beats' ? beat.pos >= cue.nextBeat : t >= cue.nextAt)) cueStart(cue.index + 1);
 
     let frame = mixer.render(show, t, dt, audio, inputs, beat.state);
@@ -245,7 +281,7 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
 
   function sendState(ws) {
     ws.send(JSON.stringify({
-      type: 'state', show, local: ws.isLocal,
+      type: 'state', show, local: ws.isLocal, locked: auth.locked,
       ...(ws.isLocal ? { auth: { enabled: auth.enabled }, lan: lanAddresses(server.address().port) } : {}),
     }));
   }
@@ -281,6 +317,11 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
       try { m = JSON.parse(raw); } catch { return; }
       if (m.type === 'action') {
         const a = m.action;
+        if (auth.locked && !lockedAllowed(a)) {
+          ws.send(JSON.stringify({ type: 'error', message: 'البرنامج مقفول (وضع العرض فقط). افتح القفل الأول.' }));
+          sendState(ws);
+          return;
+        }
         if (!ws.isLocal && touchesScript(show, a)) {
           ws.send(JSON.stringify({ type: 'error', message: 'تعديل السكريبت مسموح فقط من نفس الجهاز اللي شغال عليه البرنامج.' }));
           sendState(ws);
@@ -296,6 +337,16 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
       } else if (m.type === 'audio') {
         audio = m.audio;
       } else if (m.type === 'cmd') {
+        if (auth.locked && !LOCKED_CMDS.has(m.cmd)) return ws.send(JSON.stringify({ type: 'error', message: 'البرنامج مقفول (وضع العرض فقط). افتح القفل الأول.' }));
+        if (m.cmd === 'lock') {
+          if (!auth.setLock(m.pin)) return ws.send(JSON.stringify({ type: 'error', message: 'الرقم السري لازم يكون 4 حروف أو أكتر' }));
+          broadcast({ type: 'lockInfo', locked: true });
+        }
+        if (m.cmd === 'unlock') {
+          const r = auth.unlock(ws.ip, typeof m.pin === 'string' ? m.pin : '');
+          if (r.ok) broadcast({ type: 'lockInfo', locked: false });
+          else ws.send(JSON.stringify({ type: 'unlockFail', wait: r.wait || 0 }));
+        }
         if (m.cmd === 'autoFade') startFade(show.crossfader < 0.5 ? 1 : 0, Number(m.dur) || 0);
         if (m.cmd === 'goPlace') goPlace(m.place | 0, Number(m.dur) || 0);
         if (m.cmd === 'cueGo') { cue.active = true; cueStart(cue.index < 0 ? 0 : cue.index + 1); }
@@ -344,6 +395,7 @@ export function start({ port = 8080, host = '0.0.0.0', showFile = path.join(ROOT
     server.listen(port, host, () => {
       const actual = server.address().port;
       log(`ArabMatrix يعمل: افتح http://localhost:${actual}`);
+      startupRun();
       tick();
       resolve({
         port: actual,

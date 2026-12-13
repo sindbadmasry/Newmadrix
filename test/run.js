@@ -27,6 +27,7 @@ import { beatEnvelope } from '../public/shared/effects.js';
 import { createMtcParser } from '../public/midi.js';
 import { prayerTimes, hijriDate, clockRuns, clockGlyphs, textMotion, areaRows } from '../public/shared/textfx.js';
 import { Auth } from '../engine/auth.js';
+import { dueEvents, catchUpEvents, nextEvent, newSchedEvent } from '../public/shared/schedule.js';
 import fs from 'node:fs';
 
 let passed = 0;
@@ -944,6 +945,97 @@ await test('password: set from this computer, other devices are logged out', asy
     assert.ok(fs.existsSync(path.join(dir, 'auth.json')));
     ws.send(JSON.stringify({ type: 'cmd', cmd: 'setPassword', password: '' })); await new Promise((r) => setTimeout(r, 100));
     assert.ok(!fs.existsSync(path.join(dir, 'auth.json')));
+    ws.close();
+  } finally { await app.close(); }
+});
+
+// ---------- التشغيل لوحده ----------
+await test('schedule: due events, next event, catch-up after a restart', () => {
+  const ev = (o) => newSchedEvent(o);
+  const S = [
+    ev({ time: '18:00', action: 'place', place: 2 }),
+    ev({ time: '00:00', action: 'blackout' }),
+    ev({ time: '09:00', action: 'unblackout' }),
+    ev({ time: '20:00', action: 'place', place: 5, days: [5] }), // الجمعة بس
+    ev({ time: '21:00', action: 'outputOff', on: false }),       // متوقف
+  ];
+  const sat = new Date(2026, 11, 12, 18, 0, 30); // سبت 6:00 م
+  assert.deepEqual(dueEvents(S, sat).map((e) => e.place), [2]);
+  assert.equal(dueEvents(S, new Date(2026, 11, 12, 18, 1)).length, 0);
+  assert.equal(dueEvents(S, new Date(2026, 11, 11, 21, 0)).length, 0); // المتوقف ميشتغلش
+  const n = nextEvent(S, new Date(2026, 11, 12, 18, 30));
+  assert.equal(n.e.action, 'blackout'); assert.equal(n.at.getDate(), 13); assert.equal(n.at.getHours(), 0);
+  // فتح يوم السبت 2 الضهر: آخر مشهد كان الجمعة 8 بالليل (مشهد 6)، والنور رجع 9 الصبح
+  const c = catchUpEvents(S, new Date(2026, 11, 12, 14, 0));
+  assert.deepEqual(c.map((e) => (e.action === 'place' ? 'place' + e.place : e.action)), ['place5', 'unblackout']);
+  // الساعة 1 بالليل: الإطفاء هو الأحدث
+  assert.deepEqual(catchUpEvents(S, new Date(2026, 11, 13, 1, 0)).map((e) => e.action), ['place', 'blackout']);
+  let s = applyAction(createShow(), { type: 'addSched', event: { time: '07:30' } });
+  s = applyAction(s, { type: 'setSched', index: 0, key: 'time', value: '25:00' }); // غلط: متجاهَل
+  s = applyAction(s, { type: 'setSched', index: 0, key: 'action', value: 'rm -rf' });
+  assert.equal(s.schedule[0].time, '07:30'); assert.equal(s.schedule[0].action, 'place');
+  s = applyAction(s, { type: 'setStartup', key: 'action', value: 'schedule' });
+  assert.equal(s.startup.action, 'schedule');
+});
+
+await test('engine: startup action, schedule fires once per minute, output on', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'am-sched-'));
+  let s = createShow();
+  for (const i of [0, 3]) { s = applyAction(s, { type: 'savePlace', deck: 'A', place: i, name: 'p' + i }); }
+  s.storage[3].layers[0].effect = 'solid';
+  s = applyAction(s, { type: 'setStartup', key: 'action', value: 'schedule' });
+  s = applyAction(s, { type: 'setStartup', key: 'output', value: true });
+  // امبارح 10 الصبح كان فيه إطفاء، بس النور رجع 9 النهارده
+  s.schedule = [newSchedEvent({ time: '08:00', action: 'place', place: 3, fade: 0 }), newSchedEvent({ time: '10:00', action: 'blackout' }), newSchedEvent({ time: '09:00', action: 'unblackout' })];
+  s.output.enabled = false;
+  fs.writeFileSync(path.join(dir, 'show.json'), JSON.stringify(s));
+  let now = new Date(2026, 11, 12, 9, 59, 50);
+  const app = await start({ port: 0, host: '127.0.0.1', showFile: path.join(dir, 'show.json'), clock: () => now, log: () => {} });
+  try {
+    const ws = new WebSocket(`ws://127.0.0.1:${app.port}`), msgs = [];
+    ws.on('message', (d, bin) => { if (!bin) msgs.push(JSON.parse(d)); });
+    await new Promise((r) => ws.once('open', r)); await new Promise((r) => setTimeout(r, 150));
+    const st = msgs[0].show;
+    assert.equal(st.output.enabled, true);
+    assert.ok(st.decks.A.layers[0].effect === 'solid' || st.decks.B.layers[0].effect === 'solid'); // مشهد 8 الصبح
+    assert.equal(st.blackout, false);
+    now = new Date(2026, 11, 12, 10, 0, 5);
+    await new Promise((r) => setTimeout(r, 200));
+    const bo = msgs.filter((m) => m.type === 'action' && m.action.key === 'blackout' && m.action.value === true);
+    assert.equal(bo.length, 1);
+    await new Promise((r) => setTimeout(r, 200)); // نفس الدقيقة: ميتكررش
+    assert.equal(msgs.filter((m) => m.type === 'action' && m.action.key === 'blackout').length, 1);
+    ws.close();
+  } finally { await app.close(); }
+});
+
+await test('display-only lock: blocks changes from everyone until the PIN', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'am-lock-'));
+  const app = await start({ port: 0, host: '127.0.0.1', showFile: path.join(dir, 'show.json'), log: () => {} });
+  try {
+    const ws = new WebSocket(`ws://127.0.0.1:${app.port}`), msgs = [];
+    ws.on('message', (d, bin) => { if (!bin) { const m = JSON.parse(d); if (m.type !== 'live') msgs.push(m); } });
+    await new Promise((r) => ws.once('open', r));
+    const send = (m) => ws.send(JSON.stringify(m)), wait = (ms = 150) => new Promise((r) => setTimeout(r, ms));
+    await wait();
+    assert.equal(msgs[0].locked, false);
+    send({ type: 'cmd', cmd: 'lock', pin: '12' }); await wait();
+    assert.equal(msgs.at(-1).type, 'error'); // قصير
+    send({ type: 'cmd', cmd: 'lock', pin: '2468' }); await wait();
+    assert.deepEqual(msgs.at(-1), { type: 'lockInfo', locked: true });
+    send({ type: 'action', action: { type: 'setGlobal', key: 'master', value: 0.2 } }); await wait();
+    assert.equal(msgs.at(-1).type, 'state'); assert.equal(msgs.at(-1).show.master, 1); assert.equal(msgs.at(-1).locked, true);
+    const lid = msgs.at(-1).show.decks.A.layers[0].id;
+    send({ type: 'action', action: { type: 'setParam', deck: 'A', id: lid, key: 'bitmap', value: { w: 1 } } }); await wait();
+    assert.notEqual(msgs.at(-1).type, 'error'); // صور النص مسموحة
+    send({ type: 'cmd', cmd: 'setPassword', password: 'abcd' }); await wait();
+    assert.ok(!fs.existsSync(path.join(dir, 'auth.json')) || !JSON.parse(fs.readFileSync(path.join(dir, 'auth.json'))).pass);
+    send({ type: 'cmd', cmd: 'unlock', pin: '0000' }); await wait();
+    assert.equal(msgs.at(-1).type, 'unlockFail');
+    send({ type: 'cmd', cmd: 'unlock', pin: '2468' }); await wait();
+    assert.deepEqual(msgs.at(-1), { type: 'lockInfo', locked: false });
+    send({ type: 'action', action: { type: 'setGlobal', key: 'master', value: 0.2 } }); await wait();
+    assert.ok(!msgs.slice(-1).some((m) => m.type === 'error'));
     ws.close();
   } finally { await app.close(); }
 });

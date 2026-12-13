@@ -7,6 +7,7 @@ import { createPatchUI } from './patch-ui.js';
 import { createAudio } from './audio.js';
 import { createTimeline } from './timeline.js';
 import { tr, setLang, getLang, initialLang } from './i18n.js';
+import { SCHED_ACTIONS, DAY_NAMES, STARTUP_ACTIONS, nextEvent } from './shared/schedule.js';
 import { fontCss, areaRows, textKey, clockKey, clockWords, DIGITS, CLOCK_SYMBOLS } from './shared/textfx.js';
 
 setLang(initialLang());
@@ -53,11 +54,14 @@ function connect() {
     if (m.type === 'auth') return login.need();
     if (m.type === 'authFail') return login.fail(m);
     if (m.type === 'token') { try { localStorage.setItem('am-token', m.token); } catch {} return; }
+    if (m.type === 'lockInfo') { setLocked(m.locked); return; }
+    if (m.type === 'unlockFail') { toast(m.wait ? tr(`محاولات كتير غلط. استنى ${m.wait} ثانية وجرب تاني.`) : tr('الرقم السري غلط.')); return; }
     if (m.type === 'authInfo') { ui.auth = { enabled: m.enabled }; if (ui.tab === 'settings') renderAll(); return; }
     if (m.type === 'state') {
       login.hide();
       show = m.show; ui.local = m.local !== false;
       if (m.auth) ui.auth = m.auth;
+      setLocked(!!m.locked, true);
       if (m.lan) ui.lan = m.lan;
       renderAll();
       if (show.midi.length) midi.enable();
@@ -230,7 +234,7 @@ function renderAll() {
   updateTop();
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === ui.tab));
   const panel = $('#panel');
-  panel.replaceChildren(({ layers: renderLayers, storage: renderStorage, cues: renderCues, timeline: timeline.render, patch: patchUI.render, settings: renderSettings })[ui.tab]());
+  panel.replaceChildren(({ layers: renderLayers, storage: renderStorage, cues: renderCues, timeline: timeline.render, patch: patchUI.render, auto: renderAuto, settings: renderSettings })[ui.tab]());
   ensureBitmaps();
 }
 
@@ -670,6 +674,85 @@ function renderSettings() {
       h('p', { class: 'hint' }, `القنوات بالترتيب من "أول قناة": ${INPUT_CHANNELS.map((c, i) => `${i + 1}) ${c}`).join(' · ')}`),
     ),
   );
+}
+
+// ---------- التشغيل لوحده: مع ويندوز، عند الفتح، الجدول، القفل ----------
+let desk = null; // إعدادات نسخة سطح المكتب (لو شغالين جواها)
+if (window.desktop && window.desktop.getStartup) window.desktop.getStartup().then((d) => { desk = d; if (ui.tab === 'auto') renderAll(); }).catch(() => {});
+
+function placeOptions() {
+  return show.storage.map((p, i) => [i, `${i + 1}. ${p ? p.name : tr('(فارغ)')}`]);
+}
+const dayFmt = (d) => d.toLocaleString(getLang() === 'en' ? 'en-GB' : 'ar-EG', { weekday: 'long', hour: 'numeric', minute: '2-digit' });
+function describeEvent(e) {
+  const name = tr(SCHED_ACTIONS.find(([k]) => k === e.action)?.[1] || '');
+  return e.action === 'place' ? `${name}: ${show.storage[e.place]?.name || `${e.place + 1}`}` : name;
+}
+
+function renderAuto() {
+  const st = show.startup;
+  const ne = nextEvent(show.schedule, new Date());
+  const rows = show.schedule.map((e, i) => {
+    const set = (key, value, rerender) => act({ type: 'setSched', index: i, key, value }, rerender);
+    return h('tr', { class: e.on ? '' : 'off' },
+      h('td', {}, h('input', { type: 'checkbox', checked: e.on, onchange: (ev) => set('on', ev.target.checked, true) })),
+      h('td', { class: 'days' }, DAY_NAMES.map((d, k) => h('label', { class: 'day' + (e.days.includes(k) ? ' on' : '') },
+        h('input', { type: 'checkbox', checked: e.days.includes(k), onchange: (ev) => set('days', ev.target.checked ? [...e.days, k] : e.days.filter((x) => x !== k), true) }), d))),
+      h('td', {}, h('input', { type: 'time', value: e.time, onchange: (ev) => set('time', ev.target.value, true) })),
+      h('td', {}, h('select', { onchange: (ev) => set('action', ev.target.value, true) }, opts(SCHED_ACTIONS, e.action)),
+        e.action === 'place' ? h('select', { onchange: (ev) => set('place', +ev.target.value, true) }, opts(placeOptions(), e.place)) : null),
+      h('td', {}, e.action === 'place' ? h('input', { type: 'number', min: 0, max: 60, step: 0.5, value: e.fade, style: 'width:70px', onchange: (ev) => set('fade', +ev.target.value) }) : null),
+      h('td', {}, h('button', { class: 'small del', onclick: () => act({ type: 'removeSched', index: i }) }, '✕')),
+    );
+  });
+  const pin1 = h('input', { type: 'password', placeholder: 'رقم سري للقفل', autocomplete: 'new-password', inputmode: 'numeric' });
+  const pin2 = h('input', { type: 'password', placeholder: 'اكتبه تاني', autocomplete: 'new-password', inputmode: 'numeric' });
+  return h('div', { class: 'grid2' },
+    h('fieldset', {}, h('legend', {}, 'أول ما البرنامج يفتح'),
+      h('label', { class: 'param' }, h('span', {}, 'يشغّل'), h('select', { onchange: (e) => act({ type: 'setStartup', key: 'action', value: e.target.value }, true) }, opts(STARTUP_ACTIONS, st.action))),
+      st.action === 'place' ? h('label', { class: 'param' }, h('span', {}, 'المشهد'), h('select', { onchange: (e) => act({ type: 'setStartup', key: 'place', value: +e.target.value }) }, opts(placeOptions(), st.place))) : null,
+      h('label', { class: 'param' }, h('span', {}, 'يبدأ الإرسال لوحده'), h('input', { type: 'checkbox', checked: st.output, onchange: (e) => act({ type: 'setStartup', key: 'output', value: e.target.checked }) })),
+      h('p', { class: 'hint' }, '"اللي المفروض شغال حسب الجدول": لو الكهربا قطعت ورجعت، البرنامج بيشوف آخر مواعيد في الجدول ويشغّل اللي المفروض يكون شغال دلوقتي.'),
+    ),
+    h('fieldset', {}, h('legend', {}, 'التشغيل مع ويندوز'),
+      desk && desk.supported ? [
+        h('label', { class: 'param' }, h('span', {}, 'يفتح لوحده مع ويندوز'), h('input', { type: 'checkbox', checked: desk.autostart, onchange: (e) => { desk.autostart = e.target.checked; window.desktop.setStartup({ autostart: e.target.checked }); } })),
+        h('label', { class: 'param' }, h('span', {}, 'يفتح مصغّر'), h('input', { type: 'checkbox', checked: desk.minimized, onchange: (e) => { desk.minimized = e.target.checked; window.desktop.setStartup({ minimized: e.target.checked }); } })),
+        h('p', { class: 'hint' }, 'مع "يبدأ الإرسال لوحده" والجدول، الشاشة بتشتغل لوحدها كل ما الكمبيوتر يفتح من غير ما حد يلمسه. فعّل كمان الدخول التلقائي لويندوز من غير كلمة سر.'),
+      ] : h('p', { class: 'hint' }, 'الاختيار ده موجود في نسخة ويندوز المثبّتة أو المحمولة (ArabMatrix.exe)، مش في المتصفح.'),
+    ),
+    h('fieldset', { style: 'grid-column:1/-1' }, h('legend', {}, 'جدول المواعيد'),
+      h('div', { class: 'row' },
+        h('span', { class: 'muted' }, ne ? `الحدث الجاي: ${describeEvent(ne.e)} — ${dayFmt(ne.at)}` : 'مفيش مواعيد.'),
+        h('span', { style: 'flex:1' }),
+        h('button', { onclick: () => act({ type: 'addSched' }) }, '+ إضافة ميعاد'),
+      ),
+      rows.length ? h('table', { class: 'sched' }, h('thead', {}, h('tr', {}, ['', 'الأيام', 'الساعة', 'يعمل إيه', 'انتقال (ث)', ''].map((t) => h('th', {}, t)))), h('tbody', {}, rows)) : null,
+      h('p', { class: 'hint' }, 'مثال: 6 المغرب تشغيل مشهد، 12 بالليل إطفاء كامل، 9 الصبح رجوع النور. الوقت من ساعة الكمبيوتر اللي شغال عليه البرنامج، والجدول بيشتغل حتى لو النافذة مقفولة أو مصغّرة.'),
+    ),
+    h('fieldset', { style: 'grid-column:1/-1' }, h('legend', {}, '🔒 وضع العرض فقط'),
+      h('div', { class: 'param' }, h('span', {}, 'قفل التعديل'), pin1, pin2,
+        h('button', { class: 'primary', onclick: () => {
+          if (pin1.value.length < 4) return toast('الرقم السري لازم يكون 4 حروف أو أكتر');
+          if (pin1.value !== pin2.value) return toast('الرقمين مش زي بعض');
+          send({ type: 'cmd', cmd: 'lock', pin: pin1.value });
+        } }, '🔒 قفل')),
+      h('p', { class: 'hint' }, 'العرض والجدول بيفضلوا شغالين، بس محدش يقدر يغيّر حاجة (من الجهاز ده ولا من الموبايل) غير لما يكتب الرقم السري. احفظه كويس.'),
+    ),
+  );
+}
+
+function setLocked(on, silent) {
+  ui.locked = on;
+  document.body.classList.toggle('locked', on);
+  let bar = $('#lockBar');
+  if (on && !bar) {
+    bar = h('div', { id: 'lockBar', class: 'lock-bar' },
+      h('span', {}, '🔒 وضع العرض فقط — التعديل مقفول'),
+      h('button', { onclick: () => { const pin = prompt('الرقم السري لفتح القفل:'); if (pin) send({ type: 'cmd', cmd: 'unlock', pin }); } }, 'فتح القفل'));
+    document.body.append(bar);
+  } else if (!on && bar) bar.remove();
+  if (!silent) { toast(on ? 'اتقفل التعديل' : 'اتفتح القفل'); renderAll(); }
 }
 
 // كلمة السر بتتغير بس من الجهاز اللي شغال عليه البرنامج

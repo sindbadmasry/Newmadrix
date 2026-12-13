@@ -1,4 +1,5 @@
 :root {
+  color-scheme: dark;
   --bg: #0d0f14;
   --panel: #161a22;
   --panel2: #1d222c;
@@ -25,7 +26,7 @@ button.toggle.on { background: var(--ok); color: #04140a; border-color: var(--ok
 button.toggle.danger.on { background: var(--danger); color: #fff; border-color: var(--danger); }
 button.primary { background: var(--accent); color: #031525; border-color: var(--accent); }
 button.del { color: var(--danger); }
-input[type=number], input[type=text], select, textarea {
+input[type=number], input[type=text], input[type=password], input[type=time], select, textarea {
   background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 4px 6px;
 }
 input[type=number] { width: 72px; }
@@ -156,3 +157,17 @@ canvas.waveform { height: 140px; margin-top: 8px; cursor: pointer; image-renderi
 .params .param select { min-width: 0; max-width: 100%; flex: 1; }
 .params .param input[type=number] { width: 100px; min-width: 0; }
 .login-msg { font-family: inherit; min-height: 1.4em; margin: 0; }
+
+/* وضع العرض فقط */
+body.locked > *:not(#lockBar):not(#toast):not(.login-overlay) { pointer-events: none; user-select: none; }
+body.locked #panel, body.locked #tabs { opacity: .45; }
+.lock-bar { position: fixed; bottom: 16px; inset-inline-start: 50%; transform: translateX(50%); z-index: 900; display: flex; align-items: center; gap: 12px;
+  background: #3a2a00; border: 1px solid var(--a); color: #ffd27a; padding: 8px 14px; border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
+html[dir=ltr] .lock-bar { transform: translateX(-50%); }
+/* الجدول */
+table.sched td { vertical-align: middle; }
+table.sched tr.off { opacity: .5; }
+.days { white-space: nowrap; }
+.day { display: inline-flex; align-items: center; padding: 3px 6px; margin: 1px; border: 1px solid var(--line); border-radius: 6px; font-size: 12px; cursor: pointer; color: var(--muted); }
+.day input { display: none; }
+.day.on { background: var(--accent); border-color: var(--accent); color: #001; }
