@@ -425,6 +425,15 @@ const EN = {
   'الدوران': 'Rotation', 'برّه المكان': 'Outside the area', 'قلب يمين/شمال': 'Flip horizontal', 'قلب فوق/تحت': 'Flip vertical',
   'الشاشة كلها (رجوع)': 'Whole screen (reset)', '+ فلتر…': '+ Filter…', 'لفوق': 'Move up',
   'الفلاتر بتتطبق بالترتيب على الطبقة دي بس.': 'Filters apply in order, to this layer only.',
+  // مؤثرات جديدة
+  'أشكال': 'Shapes', 'الشكل': 'Shape', 'دايرة': 'Circle', 'مربع': 'Square', 'مثلث': 'Triangle', 'نجمة': 'Star', 'قلب': 'Heart', 'معيّن': 'Diamond',
+  'النبض': 'Pulse', 'مليان': 'Filled', 'سُمك الحدود': 'Outline width',
+  'فقاعات سايحة': 'Metaballs', 'التوهج': 'Glow',
+  'صواريخ': 'Fireworks', 'صواريخ في الثانية': 'Rockets per second', 'حجم الانفجار': 'Burst size', 'الجاذبية': 'Gravity', 'صاروخ مع كل ضربة': 'Rocket on every beat',
+  'سرب': 'Swarm', 'دوامة': 'Spiral', 'عدد الأذرع': 'Arms', 'اللفّ': 'Twist',
+  'رادار': 'Radar', 'لفّات في الثانية': 'Turns per second', 'طول الذيل': 'Tail length', 'دواير': 'Rings', 'نقط بتظهر': 'Blips',
+  'نقط مية': 'Ripples', 'نقط في الثانية': 'Drops per second', 'سرعة الموجة': 'Wave speed', 'العمر': 'Lifetime', 'نقطة مع كل ضربة': 'Drop on every beat',
+  'سحاب ودخان': 'Clouds & smoke', 'التفاصيل': 'Detail', 'التباين': 'Contrast', 'ألوان الباليتة': 'Palette colors', 'إضاءة بس': 'Brightness only',
 };
 
 // كلمات بتتغير جوه أي نص (أسماء افتراضية وفواصل عربية)

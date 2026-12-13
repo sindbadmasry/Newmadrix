@@ -146,6 +146,49 @@ export const SCRIPT_SAMPLE_EN = `// Available: x, y (pixel position) · t (time 
 const d = Math.hypot(x - w / 2, y - h / 2);
 return hsv(d / 25 - t * 0.2, 1, 0.5 + 0.5 * Math.sin(d * 0.8 - t * 5));`;
 
+// ---------- أدوات للمؤثرات الجديدة ----------
+// نقطة ناعمة (موزعة على 4 بكسلات) بتتجمع فوق اللي موجود
+function plot(B, w, h, x, y, r, g, b, k) {
+  const x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0;
+  for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) {
+    const X = x0 + i, Y = y0 + j;
+    if (X < 0 || Y < 0 || X >= w || Y >= h) continue;
+    const a = (i ? fx : 1 - fx) * (j ? fy : 1 - fy) * k, o = (Y * w + X) * 3;
+    B[o] += r * a; B[o + 1] += g * a; B[o + 2] += b * a;
+  }
+}
+// مسافة (تقريبية) من حدود الشكل، سالب جوّه؛ الشكل حجمه 1
+const SHAPE_SDF = {
+  circle: (u, v) => Math.hypot(u, v) - 1,
+  square: (u, v) => Math.max(Math.abs(u), Math.abs(v)) - 0.8,
+  diamond: (u, v) => (Math.abs(u) + Math.abs(v)) * 0.8 - 0.8,
+  triangle: (u, v) => Math.max(Math.abs(u) * 0.866 + v * 0.5, -v) - 0.5,
+  star: (u, v) => {
+    const a = Math.atan2(u, -v), r = Math.hypot(u, v), seg = TAU / 5;
+    const k = Math.abs(((a % seg) + seg) % seg - seg / 2) / (seg / 2); // 0 عند الطرف، 1 في النص
+    return r - (0.45 + 0.55 * (1 - k) ** 1.5);
+  },
+  heart: (u, v) => {
+    const x = u * 1.1, y = -v * 1.1 + 0.25, q = x * x + y * y - 0.6;
+    return (q * q * q - x * x * y * y * y) * 2.2;
+  },
+};
+// ضوضاء ناعمة 3 أبعاد (value noise) — نفس النتيجة كل مرة
+function hash3(x, y, z) {
+  let n = (x * 374761393 + y * 668265263 + z * 1274126177) | 0;
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+}
+function noise3(x, y, z) {
+  const X = Math.floor(x), Y = Math.floor(y), Z = Math.floor(z);
+  const fx = x - X, fy = y - Y, fz = z - Z;
+  const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy), s = fz * fz * (3 - 2 * fz);
+  const L = (a, b, k) => a + (b - a) * k;
+  const c = (i, j, k) => hash3(X + i, Y + j, Z + k);
+  return L(L(L(c(0, 0, 0), c(1, 0, 0), u), L(c(0, 1, 0), c(1, 1, 0), u), v),
+    L(L(c(0, 0, 1), c(1, 0, 1), u), L(c(0, 1, 1), c(1, 1, 1), u), v), s);
+}
+
 export const EFFECTS = {
   solid: {
     name: 'لون ثابت',
@@ -588,6 +631,249 @@ export const EFFECTS = {
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
         const bar = Math.floor(((p.dir === 'v' ? y / h : x / w)) * n);
         if (bar === idx) set(out, y * w + x, c[0] * k, c[1] * k, c[2] * k);
+      }
+    },
+  },
+
+  shapes: {
+    name: 'أشكال',
+    params: [
+      { k: 'shape', type: 'select', options: [['circle', 'دايرة'], ['square', 'مربع'], ['triangle', 'مثلث'], ['star', 'نجمة'], ['heart', 'قلب'], ['diamond', 'معيّن']], d: 'star', label: 'الشكل' },
+      { k: 'color', type: 'color', d: '#ffd000', label: 'اللون' },
+      { k: 'size', type: 'range', min: 0.05, max: 1.5, step: 0.01, d: 0.7, label: 'الحجم' },
+      { k: 'spin', type: 'range', min: -2, max: 2, step: 0.01, d: 0.2, label: 'سرعة الدوران' },
+      { k: 'pulse', type: 'range', min: 0, max: 1, step: 0.01, d: 0.2, label: 'النبض' },
+      { k: 'fill', type: 'bool', d: true, label: 'مليان' },
+      { k: 'line', type: 'range', min: 0.02, max: 0.4, step: 0.01, d: 0.1, label: 'سُمك الحدود', when: (p) => !p.fill },
+      { k: 'rainbow', type: 'bool', d: false, label: 'ألوان متغيرة' },
+      PAL_PARAM,
+    ],
+    render(out, { w, h, t, p }) {
+      const cx = (w - 1) / 2, cy = (h - 1) / 2, R = (Math.min(w, h) / 2) * p.size * (1 + p.pulse * 0.3 * Math.sin(t * TAU));
+      const a = t * p.spin * TAU, ca = Math.cos(a), sa = Math.sin(a), inv = 1 / Math.max(0.5, R), aa = 1.2 * inv;
+      const sd = SHAPE_SDF[p.shape] || SHAPE_SDF.circle;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const dx = (x - cx) * inv, dy = (y - cy) * inv;
+        const u = dx * ca + dy * sa, v = -dx * sa + dy * ca;
+        const d = sd(u, v);
+        const k = p.fill ? clamp01(0.5 - d / aa) : clamp01(0.5 - (Math.abs(d) - p.line / 2) / aa);
+        const c = p.rainbow ? palColor(p.pal, Math.atan2(v, u) / TAU + t * 0.2) : hex(p.color);
+        set(out, y * w + x, c[0] * k, c[1] * k, c[2] * k);
+      }
+    },
+  },
+
+  metaballs: {
+    name: 'فقاعات سايحة',
+    params: [
+      { k: 'count', type: 'range', min: 2, max: 12, step: 1, d: 5, label: 'العدد' },
+      { k: 'speed', type: 'range', min: 0, max: 3, step: 0.01, d: 0.6, label: 'السرعة' },
+      { k: 'size', type: 'range', min: 0.05, max: 0.6, step: 0.01, d: 0.22, label: 'الحجم' },
+      { k: 'glow', type: 'range', min: 0, max: 1, step: 0.01, d: 0.4, label: 'التوهج' },
+      PAL_PARAM,
+    ],
+    render(out, { w, h, t, p }) {
+      const n = Math.round(p.count), tt = t * p.speed, r = p.size * Math.min(w, h), r2 = r * r;
+      const bx = new Float32Array(n), by = new Float32Array(n);
+      for (let q = 0; q < n; q++) {
+        bx[q] = (0.5 + 0.42 * Math.sin(tt * (0.6 + q * 0.13) + q * 2.1)) * (w - 1);
+        by[q] = (0.5 + 0.42 * Math.cos(tt * (0.5 + q * 0.17) + q * 1.3)) * (h - 1);
+      }
+      const L = palLut(p.pal);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        let f = 0;
+        for (let q = 0; q < n; q++) { const dx = x - bx[q], dy = y - by[q]; f += r2 / (dx * dx + dy * dy + 0.5); }
+        const g = clamp01(f), inside = clamp01((f - 1) * 4), k = Math.max(inside, g * g * g * p.glow);
+        const j = hueIndex(x / w * 0.35 + y / h * 0.15 + tt * 0.05), o = (y * w + x) * 3;
+        out[o] = L[j] * k; out[o + 1] = L[j + 1] * k; out[o + 2] = L[j + 2] * k;
+      }
+    },
+  },
+
+  fireworks: {
+    name: 'صواريخ',
+    params: [
+      { k: 'rate', type: 'range', min: 0.1, max: 5, step: 0.05, d: 1, label: 'صواريخ في الثانية' },
+      { k: 'size', type: 'range', min: 0.1, max: 1, step: 0.01, d: 0.4, label: 'حجم الانفجار' },
+      { k: 'gravity', type: 'range', min: 0, max: 2, step: 0.01, d: 0.5, label: 'الجاذبية' },
+      { k: 'trail', type: 'range', min: 0.5, max: 12, step: 0.1, d: 4, label: 'سرعة الانطفاء' },
+      { k: 'beat', type: 'bool', d: false, label: 'صاروخ مع كل ضربة' },
+      PAL_PARAM,
+    ],
+    render(out, { w, h, dt, p, st, beat }) {
+      const n = w * h;
+      if (!st.buf || st.buf.length !== n * 3) { st.buf = new Float32Array(n * 3); st.parts = []; st.rockets = []; st.lastBeat = -1; }
+      const B = st.buf, decay = Math.exp(-p.trail * dt), S = Math.min(w, h);
+      for (let i = 0; i < B.length; i++) B[i] *= decay;
+      let launch = !p.beat && Math.random() < p.rate * dt;
+      if (p.beat && beat && beat.count !== st.lastBeat) { if (st.lastBeat >= 0) launch = true; st.lastBeat = beat.count; }
+      if (launch && st.rockets.length < 8) {
+        st.rockets.push({ x: (0.15 + Math.random() * 0.7) * (w - 1), y: h - 1, vy: -(0.6 + Math.random() * 0.4) * h * 1.3, top: (0.15 + Math.random() * 0.4) * h, hue: Math.random() });
+      }
+      const g = p.gravity * h * 0.8;
+      st.rockets = st.rockets.filter((r) => {
+        r.y += r.vy * dt;
+        if (r.y <= r.top) {
+          const cnt = 14 + Math.floor(S * 1.5), sp = p.size * S * 2;
+          for (let q = 0; q < cnt && st.parts.length < 600; q++) {
+            const a = Math.random() * TAU, v = sp * (0.4 + Math.random() * 0.6);
+            st.parts.push({ x: r.x, y: r.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 1, c: palColor(p.pal, r.hue + Math.random() * 0.08) });
+          }
+          return false;
+        }
+        plot(B, w, h, r.x, r.y, 1, 0.8, 0.5, 1);
+        return true;
+      });
+      st.parts = st.parts.filter((q) => {
+        q.vy += g * dt; q.vx *= 0.98; q.vy *= 0.98; q.x += q.vx * dt; q.y += q.vy * dt; q.life -= dt * 0.7;
+        if (q.life <= 0) return false;
+        plot(B, w, h, q.x, q.y, q.c[0], q.c[1], q.c[2], q.life);
+        return true;
+      });
+      for (let i = 0; i < B.length; i++) out[i] = B[i] < 1 ? B[i] : 1;
+    },
+  },
+
+  swarm: {
+    name: 'سرب',
+    params: [
+      { k: 'count', type: 'range', min: 1, max: 60, step: 1, d: 20, label: 'العدد' },
+      { k: 'speed', type: 'range', min: 0.1, max: 5, step: 0.05, d: 1, label: 'السرعة' },
+      { k: 'trail', type: 'range', min: 0.5, max: 20, step: 0.1, d: 5, label: 'سرعة الانطفاء' },
+      { k: 'color', type: 'color', d: '#00e0ff', label: 'اللون' },
+      { k: 'rainbow', type: 'bool', d: true, label: 'ألوان متغيرة' },
+      PAL_PARAM,
+    ],
+    render(out, { w, h, t, dt, p, st }) {
+      const n = w * h, N = Math.round(p.count);
+      if (!st.buf || st.buf.length !== n * 3) { st.buf = new Float32Array(n * 3); st.b = []; }
+      while (st.b.length < N) st.b.push({ x: Math.random() * w, y: Math.random() * h, vx: Math.random() - 0.5, vy: Math.random() - 0.5, h: Math.random() });
+      st.b.length = N;
+      const B = st.buf, decay = Math.exp(-p.trail * dt), S = Math.max(w, h) * 0.25 * p.speed;
+      for (let i = 0; i < B.length; i++) B[i] *= decay;
+      // الهدف بيلف في الشاشة، والسرب بيتبعه وبيتجمع
+      const tx = (0.5 + 0.4 * Math.sin(t * 0.7 * p.speed)) * w, ty = (0.5 + 0.4 * Math.sin(t * 1.1 * p.speed + 1)) * h;
+      let mx = 0, my = 0; for (const b of st.b) { mx += b.x; my += b.y; } mx /= N || 1; my /= N || 1;
+      const base = hex(p.color);
+      for (const b of st.b) {
+        b.vx += ((tx - b.x) * 0.6 + (mx - b.x) * 0.3 + (Math.random() - 0.5) * w * 0.8) * dt;
+        b.vy += ((ty - b.y) * 0.6 + (my - b.y) * 0.3 + (Math.random() - 0.5) * h * 0.8) * dt;
+        const v = Math.hypot(b.vx, b.vy); if (v > S) { b.vx *= S / v; b.vy *= S / v; }
+        b.x += b.vx * dt * 2; b.y += b.vy * dt * 2;
+        if (b.x < 0 || b.x > w - 1) { b.vx = -b.vx * 0.5; b.x = Math.max(0, Math.min(w - 1, b.x)); }
+        if (b.y < 0 || b.y > h - 1) { b.vy = -b.vy * 0.5; b.y = Math.max(0, Math.min(h - 1, b.y)); }
+        const c = p.rainbow ? palColor(p.pal, b.h + t * 0.05) : base;
+        plot(B, w, h, b.x, b.y, c[0], c[1], c[2], 1);
+      }
+      for (let i = 0; i < B.length; i++) out[i] = B[i] < 1 ? B[i] : 1;
+    },
+  },
+
+  spiral: {
+    name: 'دوامة',
+    params: [
+      { k: 'arms', type: 'range', min: 1, max: 12, step: 1, d: 3, label: 'عدد الأذرع' },
+      { k: 'twist', type: 'range', min: -10, max: 10, step: 0.1, d: 3, label: 'اللفّ' },
+      { k: 'speed', type: 'range', min: -3, max: 3, step: 0.01, d: 0.5, label: 'السرعة' },
+      { k: 'sharp', type: 'range', min: 0, max: 1, step: 0.01, d: 0.3, label: 'الحدّة' },
+      PAL_PARAM,
+    ],
+    render(out, { w, h, t, p }) {
+      const cx = (w - 1) / 2, cy = (h - 1) / 2, m = 1 / Math.max(1, Math.min(w, h) / 2), L = palLut(p.pal), arms = Math.round(p.arms);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const dx = x - cx, dy = y - cy, r = Math.hypot(dx, dy) * m, a = Math.atan2(dy, dx);
+        let k = 0.5 + 0.5 * Math.sin(arms * a + r * p.twist * TAU / 2 - t * p.speed * TAU);
+        if (p.sharp > 0) k = lerp(k, k > 0.5 ? 1 : 0, p.sharp);
+        const j = hueIndex(a / TAU + r * 0.3 + t * 0.05), o = (y * w + x) * 3;
+        out[o] = L[j] * k; out[o + 1] = L[j + 1] * k; out[o + 2] = L[j + 2] * k;
+      }
+    },
+  },
+
+  radar: {
+    name: 'رادار',
+    params: [
+      { k: 'color', type: 'color', d: '#00ff60', label: 'اللون' },
+      { k: 'speed', type: 'range', min: -3, max: 3, step: 0.01, d: 0.5, label: 'لفّات في الثانية' },
+      { k: 'tail', type: 'range', min: 0.02, max: 1, step: 0.01, d: 0.3, label: 'طول الذيل' },
+      { k: 'rings', type: 'bool', d: true, label: 'دواير' },
+      { k: 'blips', type: 'bool', d: true, label: 'نقط بتظهر' },
+    ],
+    render(out, { w, h, t, dt, p, st }) {
+      const cx = (w - 1) / 2, cy = (h - 1) / 2, R = Math.max(1, Math.min(w, h) / 2), c = hex(p.color);
+      const sweep = (((t * p.speed) % 1) + 1) % 1, dirn = p.speed >= 0 ? 1 : -1;
+      if (!st.blips) st.blips = [];
+      if (p.blips && Math.random() < 0.8 * dt) st.blips.push({ a: Math.random(), r: 0.2 + Math.random() * 0.75, life: 0 });
+      st.blips = st.blips.filter((b) => b.life < 3).slice(-12);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const dx = x - cx, dy = y - cy, r = Math.hypot(dx, dy) / R;
+        const a = (Math.atan2(dy, dx) / TAU + 1) % 1;
+        let behind = ((sweep - a) * dirn + 2) % 1, k = behind < p.tail ? 1 - behind / p.tail : 0;
+        if (r > 1.02) k = 0;
+        if (p.rings) { const ring = Math.abs(r * 3 - Math.round(r * 3)); if (ring < 0.08 && r < 1.02) k = Math.max(k, 0.25); }
+        if (p.blips) for (const b of st.blips) {
+          const bx = cx + Math.cos(b.a * TAU) * b.r * R, by = cy + Math.sin(b.a * TAU) * b.r * R;
+          const age = ((sweep - b.a) * dirn + 2) % 1;
+          const d = Math.hypot(x - bx, y - by); if (d < 1.2) k = Math.max(k, (1 - d / 1.2) * (1 - age));
+        }
+        set(out, y * w + x, c[0] * k, c[1] * k, c[2] * k);
+      }
+      for (const b of st.blips) b.life += dt;
+    },
+  },
+
+  ripples: {
+    name: 'نقط مية',
+    params: [
+      { k: 'rate', type: 'range', min: 0.1, max: 8, step: 0.05, d: 1.5, label: 'نقط في الثانية' },
+      { k: 'speed', type: 'range', min: 1, max: 60, step: 1, d: 12, label: 'سرعة الموجة' },
+      { k: 'width', type: 'range', min: 0.5, max: 6, step: 0.1, d: 1.5, label: 'السُمك' },
+      { k: 'life', type: 'range', min: 0.3, max: 5, step: 0.1, d: 1.6, label: 'العمر' },
+      { k: 'beat', type: 'bool', d: false, label: 'نقطة مع كل ضربة' },
+      PAL_PARAM,
+    ],
+    render(out, { w, h, t, dt, p, st, beat }) {
+      if (!st.drops) { st.drops = []; st.lastBeat = -1; }
+      let add = !p.beat && Math.random() < p.rate * dt;
+      if (p.beat && beat && beat.count !== st.lastBeat) { if (st.lastBeat >= 0) add = true; st.lastBeat = beat.count; }
+      if (add && st.drops.length < 24) st.drops.push({ x: Math.random() * (w - 1), y: Math.random() * (h - 1), t0: t, c: palColor(p.pal, Math.random()) });
+      st.drops = st.drops.filter((d) => t - d.t0 < p.life && t >= d.t0);
+      const inv = 1 / p.width;
+      out.fill(0);
+      for (const d of st.drops) {
+        const age = t - d.t0, R = age * p.speed, fade = 1 - age / p.life;
+        const x0 = Math.max(0, Math.floor(d.x - R - p.width)), x1 = Math.min(w - 1, Math.ceil(d.x + R + p.width));
+        const y0 = Math.max(0, Math.floor(d.y - R - p.width)), y1 = Math.min(h - 1, Math.ceil(d.y + R + p.width));
+        for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+          const k = (1 - Math.abs(Math.hypot(x - d.x, y - d.y) - R) * inv) * fade;
+          if (k <= 0) continue;
+          const o = (y * w + x) * 3;
+          out[o] = Math.min(1, out[o] + d.c[0] * k); out[o + 1] = Math.min(1, out[o + 1] + d.c[1] * k); out[o + 2] = Math.min(1, out[o + 2] + d.c[2] * k);
+        }
+      }
+    },
+  },
+
+  clouds: {
+    name: 'سحاب ودخان',
+    params: [
+      { k: 'scale', type: 'range', min: 0.2, max: 5, step: 0.05, d: 1.2, label: 'الحجم' },
+      { k: 'speed', type: 'range', min: 0, max: 3, step: 0.01, d: 0.3, label: 'السرعة' },
+      { k: 'detail', type: 'range', min: 1, max: 5, step: 1, d: 3, label: 'التفاصيل' },
+      { k: 'contrast', type: 'range', min: 0.2, max: 3, step: 0.05, d: 1.2, label: 'التباين' },
+      { k: 'mode', type: 'select', options: [['pal', 'ألوان الباليتة'], ['bright', 'إضاءة بس']], d: 'pal', label: 'الشكل' },
+      { k: 'color', type: 'color', d: '#ffffff', label: 'اللون', when: (p) => p.mode === 'bright' },
+      PAL_PARAM,
+    ],
+    render(out, { w, h, t, p }) {
+      const s = (p.scale * 4) / Math.max(w, h), z = t * p.speed, oct = Math.round(p.detail), L = palLut(p.pal), c = hex(p.color);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        let v = 0, amp = 0.5, f = 1;
+        for (let o = 0; o < oct; o++) { v += amp * noise3(x * s * f + z * 0.7, y * s * f, z + o * 7.1); amp *= 0.5; f *= 2; }
+        v = clamp01(0.5 + (v - 0.5) * p.contrast * 1.6);
+        const o = (y * w + x) * 3;
+        if (p.mode === 'bright') { out[o] = c[0] * v; out[o + 1] = c[1] * v; out[o + 2] = c[2] * v; }
+        else { const j = hueIndex(v * 0.8 + z * 0.05); out[o] = L[j]; out[o + 1] = L[j + 1]; out[o + 2] = L[j + 2]; }
       }
     },
   },

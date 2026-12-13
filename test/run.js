@@ -1172,6 +1172,28 @@ await test('layer map + filters: place, tile, flip, filters, reducer, i18n', asy
   try { i18n.setLang('ar'); } catch {}
 });
 
+await test('new effects: light up, stay valid, fast enough', () => {
+  for (const id of ['shapes', 'metaballs', 'fireworks', 'swarm', 'spiral', 'radar', 'ripples', 'clouds']) {
+    const fx = EFFECTS[id]; assert.ok(fx, id);
+    for (const beatOn of [false, true]) {
+      const w = 40, h = 20, out = new Float32Array(w * h * 3), st = {}, p = { ...defaultParams(id), beat: beatOn };
+      let maxSum = 0;
+      for (let f = 0; f < 240; f++) {
+        const t = f / 40;
+        fx.render(out, { w, h, t, dt: 1 / 40, p, st, beat: { bpm: 120, pos: t * 2, phase: (t * 2) % 1, count: Math.floor(t * 2) } });
+        let sum = 0; for (const v of out) { assert.ok(Number.isFinite(v) && v >= 0 && v <= 1.0001, `${id} ${v}`); sum += v; }
+        maxSum = Math.max(maxSum, sum);
+      }
+      assert.ok(maxSum > 1, `${id} stayed dark`);
+    }
+    const W = 128, H = 64, big = new Float32Array(W * H * 3), st = {}, p = defaultParams(id);
+    const t0 = performance.now();
+    for (let f = 0; f < 20; f++) fx.render(big, { w: W, h: H, t: f / 40, dt: 1 / 40, p, st });
+    const ms = (performance.now() - t0) / 20;
+    assert.ok(ms < 25, `${id} too slow: ${ms.toFixed(1)}ms`);
+  }
+});
+
 console.log(`\n${passed} اختبار ناجح`);
 // لو فيه حاجة لسه مفتوحة (منفذ أو مؤقت) ما تمنعش البرنامج إنه يخلص
 setTimeout(() => process.exit(process.exitCode ?? 0), 500).unref();
