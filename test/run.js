@@ -1026,22 +1026,24 @@ await test('display-only lock: blocks changes from everyone until the PIN', asyn
     ws.on('message', (d, bin) => { if (!bin) { const m = JSON.parse(d); if (m.type !== 'live') msgs.push(m); } });
     await new Promise((r) => ws.once('open', r));
     const send = (m) => ws.send(JSON.stringify(m)), wait = (ms = 150) => new Promise((r) => setTimeout(r, ms));
-    await wait();
+    // يستنى رد بنوعه (CI على ويندوز ساعات بطيء)
+    const reply = async (type) => { for (let i = 0; i < 100 && msgs.at(-1)?.type !== type; i++) await wait(20); };
+    for (let i = 0; i < 100 && !msgs.length; i++) await wait(20);
     assert.equal(msgs[0].locked, false);
-    send({ type: 'cmd', cmd: 'lock', pin: '12' }); await wait();
+    send({ type: 'cmd', cmd: 'lock', pin: '12' }); await reply('error');
     assert.equal(msgs.at(-1).type, 'error'); // قصير
-    send({ type: 'cmd', cmd: 'lock', pin: '2468' }); await wait();
+    send({ type: 'cmd', cmd: 'lock', pin: '2468' }); await reply('lockInfo');
     assert.deepEqual(msgs.at(-1), { type: 'lockInfo', locked: true });
-    send({ type: 'action', action: { type: 'setGlobal', key: 'master', value: 0.2 } }); await wait();
+    send({ type: 'action', action: { type: 'setGlobal', key: 'master', value: 0.2 } }); await reply('state');
     assert.equal(msgs.at(-1).type, 'state'); assert.equal(msgs.at(-1).show.master, 1); assert.equal(msgs.at(-1).locked, true);
     const lid = msgs.at(-1).show.decks.A.layers[0].id;
     send({ type: 'action', action: { type: 'setParam', deck: 'A', id: lid, key: 'bitmap', value: { w: 1 } } }); await wait();
     assert.notEqual(msgs.at(-1).type, 'error'); // صور النص مسموحة
     send({ type: 'cmd', cmd: 'setPassword', password: 'abcd' }); await wait();
     assert.ok(!fs.existsSync(path.join(dir, 'auth.json')) || !JSON.parse(fs.readFileSync(path.join(dir, 'auth.json'))).pass);
-    send({ type: 'cmd', cmd: 'unlock', pin: '0000' }); await wait();
+    send({ type: 'cmd', cmd: 'unlock', pin: '0000' }); await reply('unlockFail');
     assert.equal(msgs.at(-1).type, 'unlockFail');
-    send({ type: 'cmd', cmd: 'unlock', pin: '2468' }); await wait();
+    send({ type: 'cmd', cmd: 'unlock', pin: '2468' }); await reply('lockInfo');
     assert.deepEqual(msgs.at(-1), { type: 'lockInfo', locked: false });
     send({ type: 'action', action: { type: 'setGlobal', key: 'master', value: 0.2 } }); await wait();
     assert.ok(!msgs.slice(-1).some((m) => m.type === 'error'));
@@ -1526,11 +1528,11 @@ await test('recording: write/read round trip, timed playback, engine record + pl
 });
 
 await test('card export (module 1) + standalone card player (module 2)', async () => {
-  fs.writeSync(2, 'card-mark 1\n'); const { exportCard, planCard, copyCardTo } = await import('../engine/card.js');
+  const { exportCard, planCard, copyCardTo } = await import('../engine/card.js');
   const { normCardConfig, cardDue, cardLastEvent, cardScheduleFrom } = await import('../public/shared/card.js');
   const { CardPlayer, findCards, cardDirIn, loadCard } = await import('../standalone/lib.js');
   const { readRecording, recordingInfo } = await import('../engine/recorder.js');
-  fs.writeSync(2, 'card-mark 2\n'); const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'am-card-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'am-card-'));
   let s = createShow();
   s.matrix = { w: 2, h: 1, d: 1 };
   s.patch.segments = [{ id: 's', protocol: 'artnet', ip: '10.0.0.5', universe: 2, channel: 1, x: 0, y: 0, w: 2, h: 1, wiring: 'rows', corner: 'tl', order: 'RGB' }];
@@ -1542,9 +1544,9 @@ await test('card export (module 1) + standalone card player (module 2)', async (
   // أخطاء الخطة
   assert.match(planCard(s, { items: [{ type: 'scene', place: 5 }] }).errors[0], /فاضية/);
   assert.match(planCard(s, { items: [{ type: 'rec', rec: 'x.amrec' }] }, { recDir: dir }).errors[0], /مش موجود/);
-  fs.writeSync(2, 'card-mark 3\n'); process.env.AM_DEBUG_BAKE = '1'; const prog = [];
+  const prog = [];
   const r = await exportCard(s, card, { outDir: dir, fps: 20, onProgress: (d, t) => prog.push([d, t]) });
-  fs.writeSync(2, 'card-mark 4\n'); assert.equal(r.name, 'حفلة_1');
+  assert.equal(r.name, 'حفلة_1');
   assert.ok(prog.length && prog.at(-1)[0] === prog.at(-1)[1], 'progress');
   const root = r.dir;
   const cfg = normCardConfig(JSON.parse(fs.readFileSync(path.join(root, 'config.json'), 'utf8')));
@@ -1576,7 +1578,7 @@ await test('card export (module 1) + standalone card player (module 2)', async (
   assert.equal(cardLastEvent(cfg.schedule, new Date(2026, 11, 15, 1, 0)).action, 'stop');
   assert.equal(cardScheduleFrom([{ time: '1:00', days: [1], action: 'cues' }], [{ type: 'scene' }]).length, 0);
 
-  fs.writeSync(2, 'card-mark 5\n'); // المشغّل المستقل بمخرج وهمي
+  // المشغّل المستقل بمخرج وهمي
   const sent = [];
   const fake = { packets: 0, send(u) { this.packets++; sent.push(u.map((x) => ({ ip: x.ip, d: [...x.data.subarray(0, 3)] }))); } };
   const logs = [];

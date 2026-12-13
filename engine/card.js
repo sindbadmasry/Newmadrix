@@ -84,11 +84,20 @@ export async function exportCard(show, cardIn, { outDir, recDir, fps = 40, bpm =
   return { name: safeName(card.name), dir: root, zip: zipFile, zipSize: z.size, size, items: config.items };
 }
 
+// نسخ يدوي: fs.cpSync بيقع على ويندوز مع أسماء الملفات العربي
+function copyTree(src, dst) {
+  fs.mkdirSync(dst, { recursive: true });
+  for (const e of fs.readdirSync(src, { withFileTypes: true })) {
+    const a = path.join(src, e.name), b = path.join(dst, e.name);
+    if (e.isDirectory()) copyTree(a, b); else if (e.isFile()) fs.copyFileSync(a, b);
+  }
+}
+
 // بينسخ الكارت لمكان (الكارت نفسه): بيستبدل فولدر ARABMATRIX بس
 export function copyCardTo(srcRoot, dest) {
   if (!dest || !fs.existsSync(dest) || !fs.statSync(dest).isDirectory()) throw new Error('المكان مش موجود');
   const target = path.join(dest, CARD_DIR);
   fs.rmSync(target, { recursive: true, force: true });
-  fs.cpSync(srcRoot, target, { recursive: true });
+  copyTree(srcRoot, target);
   return target;
 }

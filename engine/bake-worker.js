@@ -3,7 +3,6 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { bake } from './bake.js';
 
 const { show, jobs, fps, bpm } = workerData;
-if (process.env.AM_DEBUG_BAKE) process.stderr.write('bake worker started\n');
 const totalFrames = jobs.reduce((a, j) => a + Math.max(1, Math.round(j.seconds * fps)), 0);
 let doneBefore = 0;
 try {
